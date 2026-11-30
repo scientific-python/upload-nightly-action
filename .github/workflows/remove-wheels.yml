@@ -10,10 +10,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Needed for micromamba pickup
+# Needed for micromamba pickup. Also exit on the first error: a failed
+# "anaconda remove" inside a loop would otherwise be ignored, and the job would
+# pass while removing nothing (as happened after Anaconda revoked every token in
+# November 2026).
 defaults:
   run:
-    shell: bash -l {0}
+    shell: bash -el {0}
 
 env:
   N_LATEST_UPLOADS: 5
@@ -50,11 +53,12 @@ jobs:
 
       - name: Query package index for packages
         run: |
+          # grep exits 1 when every package is ignored, which is not an error
           curl https://raw.githubusercontent.com/scientific-python/upload-nightly-action/main/packages-ignore-from-cleanup.txt --output packages-ignore-from-cleanup.txt
           anaconda show "${ANACONDA_USER}" &> >(grep "${ANACONDA_USER}/") | \
               awk '{print $1}' | \
               sed 's|.*/||g' | \
-              grep -vf packages-ignore-from-cleanup.txt > package-names.txt
+              { grep -vf packages-ignore-from-cleanup.txt || [ $? -eq 1 ]; } > package-names.txt
 
       - name: Remove old uploads to save space
         run: |

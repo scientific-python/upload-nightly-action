@@ -73,8 +73,10 @@ jobs:
 
                   echo -e "\n# package: ${package_name}"
 
+                  # A package deleted since it was listed (like ci.yml's test-package)
+                  # returns an error object with no releases: nothing to remove
                   curl --silent https://api.anaconda.org/package/"${ANACONDA_USER}/${package_name}" | \
-                      jq -r '.releases[].version' > package-versions.txt
+                      jq -r '.releases[]?.version' > package-versions.txt
                   head --lines "-${N_LATEST_UPLOADS}" package-versions.txt > remove-package-versions.txt
 
                   for package_version in $(cat package-versions.txt); do

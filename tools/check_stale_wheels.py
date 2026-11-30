@@ -57,6 +57,12 @@ PYPI_MAP = {
     "icechunk": "earth-mover/icechunk",
 }
 
+# Uploaded by this repository's own CI and removed again by its cleanup job, so it
+# should only be on the channel briefly. If that cleanup fails, the failure is
+# reported against ci.yml; this check has nowhere to send it, and would only file a
+# confusing "could not report" issue.
+OWN_PACKAGES = {"test-package"}
+
 SCRIPT = Path(__file__).name
 IGNORE_FILE = Path(__file__).resolve().parent.parent / "packages-ignore-from-cleanup.txt"
 SESSION = requests.Session()
@@ -438,7 +444,7 @@ def main(argv=None):
 
     # Packages exempt from the cleanup are also exempt from being nagged about,
     # since their wheels are not going anywhere
-    ignored = read_ignored(IGNORE_FILE)
+    ignored = read_ignored(IGNORE_FILE) | OWN_PACKAGES
     names = [name for name in list_packages() if name not in ignored]
 
     now = datetime.now(timezone.utc)

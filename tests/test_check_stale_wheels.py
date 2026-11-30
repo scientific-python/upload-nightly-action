@@ -116,5 +116,12 @@ def test_policy_url_anchor_exists():
     assert check_stale_wheels.POLICY_URL.split("#", 1)[1] in anchors
 
 
+def test_own_packages_match_test_package():
+    """The skipped name has to follow the CI test package if it is ever renamed."""
+    pyproject = Path(__file__).resolve().parent / "test_package" / "pyproject.toml"
+    name = re.search(r'^name = "([^"]+)"', pyproject.read_text(), re.MULTILINE).group(1)
+    assert name in check_stale_wheels.OWN_PACKAGES
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

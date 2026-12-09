@@ -27,6 +27,8 @@ from pathlib import Path
 
 import requests
 from github import Auth, Github, GithubException
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 ANACONDA_USER = "scientific-python-nightly-wheels"
 ANACONDA_API = "https://api.anaconda.org"
@@ -67,6 +69,21 @@ SCRIPT = Path(__file__).name
 IGNORE_FILE = Path(__file__).resolve().parent.parent / "packages-ignore-from-cleanup.txt"
 SESSION = requests.Session()
 SESSION.headers["User-Agent"] = "scientific-python-upload-nightly-action"
+# anaconda.org in particular has slow and flaky spells, and a package with many
+# versions needs a request per version, so one dropped request out of hundreds
+# would otherwise mark that package as uncheckable for the day. Retry timeouts,
+# dropped connections, rate limits, and server errors a few times with backoff.
+SESSION.mount(
+    "https://",
+    HTTPAdapter(
+        max_retries=Retry(
+            total=3,
+            backoff_factor=2,
+            status_forcelist=(429, 500, 502, 503, 504),
+            raise_on_status=False,
+        )
+    ),
+)
 
 # Ambient run configuration, set once by main().
 GH: Github = None
@@ -383,7 +400,7 @@ def write_summary(packages, now):
 
 
 def report_errors(errors):
-    """Open (or update) an issue here about projects we could not reach.
+    """Open, update, or close the issue here about projects we could not reach.
 
     This uses GITHUB_TOKEN rather than the bot's token: the thing that failed may
     well be the bot's token itself.
@@ -396,13 +413,15 @@ def report_errors(errors):
     body = (
         f"{REPORT_MARKER}\nThese packages are on the "
         f"[`{ANACONDA_USER}`]({CHANNEL_URL}) channel, but the "
-        f"{check} could not work out where to report about them, so "
-        f"nobody will hear from us when their wheels are about to be removed:\n\n"
+        f"{check} could not check them or could not work out where to report about "
+        f"them, so nobody will hear from us when their wheels are about to be removed. "
+        f"A network error here is usually transient and clears on the next run:\n\n"
         + "\n".join(f"- {error}" for error in errors)
-        + "\n\nThis list is rewritten on every run, and the issue can be closed once it is empty."
+        + "\n\nThis list is rewritten on every run, and the issue closes itself once it is empty."
     )
     if DRY_RUN:
-        print(f"\n[dry run] could not report on {len(errors)} project(s):\n{body}")
+        if errors:
+            print(f"\n[dry run] could not report on {len(errors)} project(s):\n{body}")
         return
     home = Github(auth=Auth.Token(os.environ["GITHUB_TOKEN"])).get_repo(
         os.environ.get("GITHUB_REPOSITORY", "scientific-python/upload-nightly-action")
@@ -412,7 +431,10 @@ def report_errors(errors):
         for issue in home.get_issues(state="open")
         if issue.pull_request is None and REPORT_MARKER in (issue.body or "")
     ]
-    if not existing:
+    if not errors:
+        for issue in existing:
+            close_issue(issue, "Every package on the channel was checked on this run. Closing.")
+    elif not existing:
         create_issue(home, "Could not report stale nightly wheels", body)
     elif existing[0].body != body:
         # Rewrite rather than comment: this runs daily, and an unfixed package would
@@ -462,9 +484,9 @@ def main(argv=None):
         handle_repo(group[0].repo, group, now)
 
     write_summary(packages, now)
-    errors = [package.error for package in packages if package.error]
-    if errors:
-        report_errors(errors)
+    # Called even with no errors, so that a report left open by an earlier run
+    # (often a transient network failure) is closed once everything checks out.
+    report_errors([package.error for package in packages if package.error])
     return 0
 
 

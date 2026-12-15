@@ -18,6 +18,7 @@ import argparse
 import os
 import re
 import sys
+import time
 import urllib.parse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -85,6 +86,9 @@ SESSION.mount(
     ),
 )
 
+# Extra waits, in seconds, before giving up on listing the channel.
+LISTING_RETRY_DELAYS = (60, 300)
+
 # Ambient run configuration, set once by main().
 GH: Github = None
 LOGIN = ""
@@ -124,8 +128,22 @@ class Package:
 
 
 def list_packages():
-    """Return every package currently on the channel."""
-    return [package["name"] for package in fetch(f"{ANACONDA_API}/packages/{ANACONDA_USER}")]
+    """Return every package currently on the channel.
+
+    The whole run depends on this one request, so it waits out longer outages than
+    the session's own retries do: anaconda.org has returned a 503 here and then
+    recovered well within the hour before the cleanup runs.
+    """
+    for delay in (*LISTING_RETRY_DELAYS, None):
+        try:
+            packages = fetch(f"{ANACONDA_API}/packages/{ANACONDA_USER}")
+        except requests.RequestException as exc:
+            if delay is None:
+                raise
+            print(f"Listing the channel failed ({exc}); retrying in {delay} s")
+            time.sleep(delay)
+        else:
+            return [package["name"] for package in packages]
 
 
 def last_upload_time(name):

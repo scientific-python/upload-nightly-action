@@ -140,5 +140,12 @@ def test_landing_page_is_the_readme_routing_to_the_status_page():
     assert page.count("Nightly upload") == 2 and "<h1>Nightly upload</h1>" not in page
 
 
+def test_own_packages_match_test_package():
+    """The skipped name has to follow the CI test package if it is ever renamed."""
+    pyproject = Path(__file__).resolve().parent / "test_package" / "pyproject.toml"
+    name = re.search(r'^name = "([^"]+)"', pyproject.read_text(), re.MULTILINE).group(1)
+    assert name in check_stale_wheels.OWN_PACKAGES
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

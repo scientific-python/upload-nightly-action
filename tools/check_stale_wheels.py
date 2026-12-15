@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import sys
+import time
 import urllib.parse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -30,6 +31,8 @@ import jinja2
 import markdown_it
 import requests
 from github import Auth, Github, GithubException
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 ANACONDA_USER = "scientific-python-nightly-wheels"
 ANACONDA_API = "https://api.anaconda.org"
@@ -61,12 +64,36 @@ PYPI_MAP = {
     "icechunk": "earth-mover/icechunk",
 }
 
+# Uploaded by this repository's own CI and removed again by its cleanup job, so it
+# should only be on the channel briefly. If that cleanup fails, the failure is
+# reported against ci.yml; this check has nowhere to send it, and would only file a
+# confusing "could not report" issue.
+OWN_PACKAGES = {"test-package"}
+
 HERE = Path(__file__).resolve().parent
 TEMPLATES = jinja2.Environment(loader=jinja2.FileSystemLoader(HERE), autoescape=True)
 SCRIPT = Path(__file__).name
 IGNORE_FILE = HERE.parent / "packages-ignore-from-cleanup.txt"
 SESSION = requests.Session()
 SESSION.headers["User-Agent"] = "scientific-python-upload-nightly-action"
+# anaconda.org in particular has slow and flaky spells, and a package with many
+# versions needs a request per version, so one dropped request out of hundreds
+# would otherwise mark that package as uncheckable for the day. Retry timeouts,
+# dropped connections, rate limits, and server errors a few times with backoff.
+SESSION.mount(
+    "https://",
+    HTTPAdapter(
+        max_retries=Retry(
+            total=3,
+            backoff_factor=2,
+            status_forcelist=(429, 500, 502, 503, 504),
+            raise_on_status=False,
+        )
+    ),
+)
+
+# Extra waits, in seconds, before giving up on listing the channel.
+LISTING_RETRY_DELAYS = (60, 300)
 
 # What this run did, surfaced as an annotation on the job page at the end so the
 # issues are one click away rather than buried in the summary table.
@@ -111,8 +138,22 @@ class Package:
 
 
 def list_packages():
-    """Return every package currently on the channel."""
-    return [package["name"] for package in fetch(f"{ANACONDA_API}/packages/{ANACONDA_USER}")]
+    """Return every package currently on the channel.
+
+    The whole run depends on this one request, so it waits out longer outages than
+    the session's own retries do: anaconda.org has returned a 503 here and then
+    recovered well within the hour before the cleanup runs.
+    """
+    for delay in (*LISTING_RETRY_DELAYS, None):
+        try:
+            packages = fetch(f"{ANACONDA_API}/packages/{ANACONDA_USER}")
+        except requests.RequestException as exc:
+            if delay is None:
+                raise
+            print(f"Listing the channel failed ({exc}); retrying in {delay} s")
+            time.sleep(delay)
+        else:
+            return [package["name"] for package in packages]
 
 
 def last_upload_time(name):
@@ -482,7 +523,7 @@ def annotate(lines):
 
 
 def report_errors(errors):
-    """Open (or update) an issue here about projects we could not reach.
+    """Open, update, or close the issue here about projects we could not reach.
 
     This uses GITHUB_TOKEN rather than the bot's token: the thing that failed may
     well be the bot's token itself.
@@ -492,13 +533,15 @@ def report_errors(errors):
     body = (
         f"{REPORT_MARKER}\nThese packages are on the "
         f"[`{ANACONDA_USER}`]({CHANNEL_URL}) channel, but the "
-        f"{check} could not work out where to report about them, so "
-        f"nobody will hear from us when their wheels are about to be removed:\n\n"
+        f"{check} could not check them or could not work out where to report about "
+        f"them, so nobody will hear from us when their wheels are about to be removed. "
+        f"A network error here is usually transient and clears on the next run:\n\n"
         + "\n".join(f"- {error}" for error in errors)
-        + "\n\nThis list is rewritten on every run, and the issue can be closed once it is empty."
+        + "\n\nThis list is rewritten on every run, and the issue closes itself once it is empty."
     )
     if DRY_RUN:
-        print(f"\n[dry run] could not report on {len(errors)} project(s):\n{body}")
+        if errors:
+            print(f"\n[dry run] could not report on {len(errors)} project(s):\n{body}")
         return
     home = Github(auth=Auth.Token(os.environ["GITHUB_TOKEN"])).get_repo(
         os.environ.get("GITHUB_REPOSITORY", "scientific-python/upload-nightly-action")
@@ -508,7 +551,10 @@ def report_errors(errors):
         for issue in home.get_issues(state="open")
         if issue.pull_request is None and REPORT_MARKER in (issue.body or "")
     ]
-    if not existing:
+    if not errors:
+        for issue in existing:
+            close_issue(issue, "Every package on the channel was checked on this run. Closing.")
+    elif not existing:
         create_issue(home, "Could not report stale nightly wheels", body)
     elif existing[0].body != body:
         # Rewrite rather than comment: this runs daily, and an unfixed package would
@@ -546,7 +592,7 @@ def main(argv=None):
 
     # Packages exempt from the cleanup are also exempt from being nagged about,
     # since their wheels are not going anywhere
-    ignored = read_ignored(IGNORE_FILE)
+    ignored = read_ignored(IGNORE_FILE) | OWN_PACKAGES
     names = [name for name in list_packages() if name not in ignored]
 
     now = datetime.now(timezone.utc)
@@ -565,9 +611,9 @@ def main(argv=None):
 
     write_summary(packages, now, args.site)
     annotate(NOTICES)
-    errors = [package.error for package in packages if package.error]
-    if errors:
-        report_errors(errors)
+    # Called even with no errors, so that a report left open by an earlier run
+    # (often a transient network failure) is closed once everything checks out.
+    report_errors([package.error for package in packages if package.error])
     return 0
 
 

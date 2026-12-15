@@ -9,5 +9,5 @@
 PyGithub==2.10.0       # check_stale_wheels.py: reading, opening and closing issues
 jinja2==3.1.6          # check_stale_wheels.py: rendering the status site
 markdown-it-py==4.2.0  # check_stale_wheels.py: the README as the site's front page
-pytest==9.1.1          # tests/
+pytest==9.2.0          # tests/
 requests==2.34.2       # check_stale_wheels.py: the anaconda.org and PyPI APIs

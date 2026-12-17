@@ -17,9 +17,12 @@ export default defineConfig({
 			// Also the audience the workflows' tokens must be issued for.
 			ANACONDA_ORG: bindings.text("scientific-python-nightly-wheels"),
 			UPSTREAM: bindings.text("https://api.anaconda.org"),
+			// The anaconda.org token every upload is made with. Its value is only
+			// ever set on Cloudflare.
+			ANACONDA_TOKEN: bindings.secret(),
 			// Unless "false", tokens are checked and calls authorized but nothing is
-			// forwarded to anaconda.org, and no ANACONDA_TOKEN secret is needed.
-			DRY_RUN: bindings.text("true"),
+			// forwarded to anaconda.org. Set it to "true" to pause all uploads.
+			DRY_RUN: bindings.text("false"),
 		},
 	},
 });

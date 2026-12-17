@@ -29,8 +29,9 @@ The free plan limits a Worker to 10 ms of CPU time per request.
 Checking an RS256 signature with WebCrypto takes about 0.15 ms, and importing GitHub's keys on a cold start about 1.4 ms, measured under Node, so the limit should leave plenty of room.
 To confirm it on Cloudflare without uploading anything:
 
-1. Deploy with `DRY_RUN` set to `"true"`, as it is in `cloudflare.config.ts`.
-   In dry run mode the Worker checks and authorizes every call but forwards none, so it needs no `ANACONDA_TOKEN`.
+1. Deploy with `DRY_RUN` set to `"true"` in `cloudflare.config.ts`.
+   In dry run mode the Worker checks and authorizes every call but forwards none.
+   Every project's uploads fail for as long as it lasts, so on the live Worker this is also how to pause them all.
 
    ```sh
    cd proxy
@@ -51,8 +52,9 @@ To confirm it on Cloudflare without uploading anything:
 
 - Create an organization token for `scientific-python-nightly-wheels` itself, with the API write and Python upload scopes, from the organization's Access settings or with `anaconda auth --create --org scientific-python-nightly-wheels`.
   No extra account is needed, and uploads are attributed to the organization.
-- In `cloudflare.config.ts`, set `DRY_RUN` to `"false"` and add `ANACONDA_TOKEN: bindings.secret()` to `env`.
-- Put `ANACONDA_TOKEN=<token>` in a file outside the repository, deploy with `npx cf deploy --secrets-file <file>`, and delete the file.
+- Set it as the Worker's `ANACONDA_TOKEN` secret in the Cloudflare dashboard.
+  Or put `ANACONDA_TOKEN=<token>` in a file outside the repository, deploy with `npx cf deploy --secrets-file <file>`, and delete the file.
+- Deploy with `DRY_RUN` set to `"false"`, as it is in `cloudflare.config.ts`.
 - Deploy from a workflow on `main` rather than from a laptop, so that the registry in `packages.json` is reviewed before it takes effect.
   Whoever can deploy the Worker can upload anything to the channel.
 

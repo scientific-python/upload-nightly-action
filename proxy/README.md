@@ -14,6 +14,7 @@ For every call the Worker:
    Only `schedule`, `workflow_dispatch`, `push`, and `release` runs are accepted, since outsiders can trigger some of the others.
 3. Forwards only the calls `anaconda upload --force` makes for a wheel of a package the repository is registered for, swapping in the real token and passing on only the JSON fields the client sends.
    It refuses to delete a package or release that still holds files.
+   anaconda.org identifies a staged wheel by a `dist_id` alone, so the Worker signs the one it hands out and only commits it for the same run and file.
 
 The wheel does not pass through the Worker.
 anaconda.org's `stage` call returns a presigned S3 URL and anaconda-client uploads straight to it, so only small JSON requests reach the Worker and Cloudflare's request size limits do not matter.
@@ -48,8 +49,6 @@ To confirm it on Cloudflare without uploading anything:
 
 ## Going live
 
-- Check that anaconda.org refuses to `commit` a `dist_id` under another package than the one it was staged for.
-  The Worker passes the id through unchecked, so otherwise it must tie it to the `stage` call that returned it.
 - Create an organization token for `scientific-python-nightly-wheels` itself, with the API write and Python upload scopes, from the organization's Access settings or with `anaconda auth --create --org scientific-python-nightly-wheels`.
   No extra account is needed, and uploads are attributed to the organization.
 - In `cloudflare.config.ts`, set `DRY_RUN` to `"false"` and add `ANACONDA_TOKEN: bindings.secret()` to `env`.

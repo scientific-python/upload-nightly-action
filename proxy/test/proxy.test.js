@@ -56,6 +56,7 @@ function claims(overrides = {}) {
     repository_owner_id: "10",
     workflow_ref: "org/repo/.github/workflows/ci.yml@refs/heads/main",
     event_name: "schedule",
+    run_id: "77",
     ...overrides,
   };
 }
@@ -123,11 +124,14 @@ describe("authentication", () => {
 describe("authorization", () => {
   it("forwards a registered repository's call with the real token", async () => {
     const token = await sign(claims());
-    const { status, headers } = await call("POST", `/stage/${ORG}/test-package/1.0.dev0/test_package-1.0.dev0-py3-none-any.whl`, {
+    upstreamReplies[`POST /stage/${ORG}/test-package/1.0.dev0/test_package-1.0.dev0-py3-none-any.whl`] = { dist_id: "staged-id" };
+    const { status, body, headers } = await call("POST", `/stage/${ORG}/test-package/1.0.dev0/test_package-1.0.dev0-py3-none-any.whl`, {
       token,
       body: '{"distribution_type": "pypi"}',
     });
     assert.equal(status, 200);
+    assert.notEqual(body.dist_id, "staged-id");
+    assert.match(body.dist_id, /^staged-id\./);
     assert.deepEqual(upstreamCalls, [
       {
         method: "POST",
@@ -180,16 +184,63 @@ describe("authorization", () => {
     ["release/ORG/test-package/1.0", { announce: "spam", description: "d" }, { announce: null, description: "d" }],
     [`stage/ORG/${wheel}`, { distribution_type: "pypi", channels: ["main"], extra: 1 },
       { distribution_type: "pypi", channels: ["main"] }],
-    [`commit/ORG/${wheel}`, { dist_id: "1", extra: 1 }, { dist_id: "1" }],
   ]) {
     it(`forwards only known fields to ${path.split("/")[0]}, and no query`, async () => {
       const url = `/${path.replace("ORG", ORG)}`;
+      upstreamReplies[`POST ${url}`] = { dist_id: "1" };
       const { status } = await call("POST", `${url}?a=b`, { token: await sign(claims()), body: JSON.stringify(sent) });
       assert.equal(status, 200);
       assert.equal(upstreamCalls[0].url, `https://api.anaconda.org${url}`);
       assert.deepEqual(JSON.parse(upstreamBodies[0]), forwarded);
     });
   }
+
+  describe("commit", () => {
+    const stage = async (path, overrides) => {
+      upstreamReplies[`POST /stage/${ORG}/${path}`] = { dist_id: "1.x", post_url: "https://s3.example" };
+      const { body } = await call("POST", `/stage/${ORG}/${path}`, {
+        token: await sign(claims(overrides)),
+        body: '{"distribution_type": "pypi"}',
+      });
+      assert.equal(body.post_url, "https://s3.example");
+      upstreamCalls = [];
+      upstreamBodies = [];
+      return body.dist_id;
+    };
+    const commit = async (path, dist_id, overrides) =>
+      call("POST", `/commit/${ORG}/${path}`, {
+        token: await sign(claims(overrides)),
+        body: JSON.stringify({ dist_id, extra: 1 }),
+      });
+
+    it("forwards the id anaconda.org issued, and nothing else", async () => {
+      const { status } = await commit(wheel, await stage(wheel));
+      assert.equal(status, 200);
+      assert.deepEqual(JSON.parse(upstreamBodies[0]), { dist_id: "1.x" });
+    });
+
+    it("refuses an id that was not signed, or was tampered with", async () => {
+      const signed = await stage(wheel);
+      for (const id of ["1.x", signed.replace("1.x", "2.x"), `1.x.${"0".repeat(64)}`, ""]) {
+        assert.equal((await commit(wheel, id)).status, 403, id);
+      }
+      assert.equal(upstreamCalls.length, 0);
+    });
+
+    it("refuses an id staged for another file, run, or repository", async () => {
+      const signed = await stage(wheel);
+      const otherFile = "test-package/1.0/test_package-1.0-cp314-cp314-win_amd64.whl";
+      assert.equal((await commit(otherFile, signed)).status, 403);
+      assert.equal((await commit(wheel, signed, { run_id: "78" })).status, 403);
+      const other = {
+        repository_id: "2",
+        workflow_ref: "org/other/.github/workflows/nightly.yml@refs/heads/main",
+      };
+      const foreign = "Other_Package/1.0/other_package-1.0-py3-none-any.whl";
+      assert.equal((await commit(foreign, signed, other)).status, 403);
+      assert.equal(upstreamCalls.length, 0);
+    });
+  });
 
   for (const [body, expected] of [["not json", 400], ["[]", 400], ["null", 400], ['{"distribution_type": "conda"}', 403]]) {
     it(`refuses to stage with the body ${body}`, async () => {

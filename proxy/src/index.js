@@ -10,6 +10,7 @@
 
 import registry from "../packages.json" with { type: "json" };
 import { Refused, authorize, cleanBody, parseRoute } from "./authorize.js";
+import { signDistId, verifyDistId } from "./distid.js";
 import { KeyCache, TokenError, verifyGithubToken } from "./oidc.js";
 
 // Kept at module scope so that it survives across requests in one isolate.
@@ -44,7 +45,7 @@ export async function handle(request, env, { keys, registry, upstreamFetch = fet
     const { route, params } = parseRoute(request.method, url.pathname, env.ANACONDA_ORG);
     authorize(claims, registry, params);
     // Only small JSON bodies come through here, so buffering them is cheap.
-    const body = request.method === "POST" ? JSON.stringify(cleanBody(route, await request.text())) : undefined;
+    const body = request.method === "POST" ? cleanBody(route, await request.text()) : undefined;
     log("forward", claims, request, url);
 
     if (env.DRY_RUN === "true") {
@@ -61,6 +62,9 @@ export async function handle(request, env, { keys, registry, upstreamFetch = fet
           headers: { ...init.headers, authorization: `token ${env.ANACONDA_TOKEN}` },
         }),
       );
+
+    const upload = { secret: env.ANACONDA_TOKEN, claims, params };
+    if (route.prefix === "commit") body.dist_id = await verifyDistId(body.dist_id, upload);
 
     // anaconda-client only deletes a package or release to clean up one it
     // created for an upload that then failed, so refuse to delete anything
@@ -80,7 +84,16 @@ export async function handle(request, env, { keys, registry, upstreamFetch = fet
       if (value !== null) headers[name] = value;
     }
     // The query string is dropped: anaconda-client sends none on these calls.
-    const response = await upstream(url.pathname, { method: request.method, headers, body });
+    const response = await upstream(url.pathname, {
+      method: request.method,
+      headers,
+      body: body && JSON.stringify(body),
+    });
+    if (route.prefix === "stage" && response.ok) {
+      const staged = await response.json();
+      if (typeof staged.dist_id !== "string") throw new Error("anaconda.org staged a file without a dist_id");
+      return json({ ...staged, dist_id: await signDistId(staged.dist_id, upload) });
+    }
     const out = new Response(response.body, response);
     out.headers.delete("set-cookie");
     return out;

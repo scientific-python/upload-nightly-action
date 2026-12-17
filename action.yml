@@ -26,7 +26,10 @@ inputs:
     required: false
     default: 'false'
   trusted_publishing_url:
-    description: 'URL of the upload proxy, for testing the proxy itself'
+    description: >-
+      URL of the upload proxy, for testing the proxy itself. It is sent the workflow's
+      OIDC token, so only give one you trust. The default one only uploads to
+      scientific-python-nightly-wheels
     required: false
     default: 'https://upload-nightly-proxy.scientific-python.workers.dev'
 

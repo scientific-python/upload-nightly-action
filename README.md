@@ -45,9 +45,9 @@ then generate a token at `https://anaconda.org/<anaconda.org user name>/settings
 with permissions to _Allow write access to the API site_ and _Allow uploads to Standard Python repositories_,
 and add the token as a secret to your GitHub repository.
 
-## Trusted publishing (experimental)
+## Trusted publishing
 
-We are trying out a way to upload without a token of your own: a proxy run by
+This is experimental: we are trying out a way to upload without a token of your own: a proxy run by
 the maintainers of this repository accepts your workflow's GitHub OIDC token and
 uploads with the channel's token, provided your repository is registered for the
 package in [`proxy/packages.json`](https://github.com/scientific-python/upload-nightly-action/blob/main/proxy/packages.json). It is not open to

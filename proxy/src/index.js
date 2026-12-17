@@ -9,9 +9,10 @@
 // S3 URL and the client uploads straight to it.
 
 import registry from "../packages.json" with { type: "json" };
-import { Refused, authorize, cleanBody, parseRoute } from "./authorize.js";
+import { authorize, cleanBody, parseRoute, upstreamPath } from "./authorize.js";
 import { signDistId, verifyDistId } from "./distid.js";
 import { KeyCache, TokenError, verifyGithubToken } from "./oidc.js";
+import { Refused } from "./refused.js";
 
 // Kept at module scope so that it survives across requests in one isolate.
 const keys = new KeyCache();
@@ -22,10 +23,15 @@ export default {
   },
 };
 
-const FORWARDED_REQUEST_HEADERS = ["accept", "content-type", "user-agent"];
+const FORWARDED_REQUEST_HEADERS = ["accept", "user-agent"];
+
+// Plenty for a package's metadata and description, which is all that is sent here.
+const MAX_BODY_BYTES = 1024 * 1024;
 
 export async function handle(request, env, { keys, registry, upstreamFetch = fetch, now }) {
   const url = new URL(request.url);
+  // Anything but an explicit "false" is a dry run, so that a typo cannot go live.
+  const dryRun = env.DRY_RUN !== "false";
   try {
     // anaconda-client sends HEAD / before anything else to check the server is there.
     if (url.pathname === "/") {
@@ -37,31 +43,39 @@ export async function handle(request, env, { keys, registry, upstreamFetch = fet
     // Lets a workflow ask whether it is registered, without touching anaconda.org.
     if (url.pathname === "/_check") {
       const pkg = url.searchParams.get("package") ?? undefined;
-      const packages = authorize(claims, registry, { pkg });
+      const packages = authorize(claims, registry, pkg);
       log("check", claims, request, url);
-      return json({ repository: claims.repository, packages, dry_run: env.DRY_RUN === "true" });
+      return json({ repository: claims.repository, packages, dry_run: dryRun });
     }
 
     const { route, params } = parseRoute(request.method, url.pathname, env.ANACONDA_ORG);
-    authorize(claims, registry, params);
-    // Only small JSON bodies come through here, so buffering them is cheap.
-    const body = request.method === "POST" ? cleanBody(route, await request.text()) : undefined;
-    log("forward", claims, request, url);
+    const allowed = authorize(claims, registry, params.pkg);
+    if (params.pkg !== undefined) [params.pkg] = allowed;
+    const path = upstreamPath(route, params);
+    const body = request.method === "POST" ? cleanBody(route, await readText(request)) : undefined;
+    log(dryRun ? "dry-run" : "authorized", claims, request, url);
 
-    if (env.DRY_RUN === "true") {
+    if (dryRun) {
       return json(
         { error: `dry run: would have forwarded ${request.method} ${url.pathname} for ${claims.repository}` },
         503,
       );
     }
 
-    const upstream = (path, init) =>
-      upstreamFetch(
+    if (!env.ANACONDA_TOKEN) throw new Error("the ANACONDA_TOKEN secret is not set");
+    const upstream = async (method, headers, body) => {
+      const response = await upstreamFetch(
         new Request(`${env.UPSTREAM}${path}`, {
-          ...init,
-          headers: { ...init.headers, authorization: `token ${env.ANACONDA_TOKEN}` },
+          method,
+          headers: { ...headers, authorization: `token ${env.ANACONDA_TOKEN}` },
+          body,
+          // Following one would take the token to a path that was not checked.
+          redirect: "manual",
         }),
       );
+      if (response.status >= 300 && response.status < 400) throw new Error(`anaconda.org redirected ${path}`);
+      return response;
+    };
 
     const upload = { secret: env.ANACONDA_TOKEN, claims, params };
     if (route.prefix === "commit") body.dist_id = await verifyDistId(body.dist_id, upload);
@@ -70,29 +84,32 @@ export async function handle(request, env, { keys, registry, upstreamFetch = fet
     // created for an upload that then failed, so refuse to delete anything
     // that still holds files.
     if (request.method === "DELETE" && (route.prefix === "package" || route.prefix === "release")) {
-      const current = await upstream(url.pathname, { method: "GET", headers: { accept: "application/json" } });
-      if (current.ok) {
-        const body = await current.json();
-        const files = route.prefix === "package" ? body.files : body.distributions;
-        if (files?.length) throw new Refused(409, `the proxy does not delete ${url.pathname}, it still holds files`);
+      const current = await upstream("GET", { accept: "application/json" });
+      if (current.status === 404) throw new Refused(404, `${path} does not exist`);
+      if (!current.ok) throw new Error(`looking up ${path} before deleting it failed: ${current.status}`);
+      const existing = await current.json();
+      const files = route.prefix === "package" ? existing.files : existing.distributions;
+      if (!Array.isArray(files) || files.length > 0) {
+        throw new Refused(409, `the proxy does not delete ${path}, it still holds files`);
       }
     }
 
-    const headers = {};
+    const headers = body === undefined ? {} : { "content-type": "application/json" };
     for (const name of FORWARDED_REQUEST_HEADERS) {
       const value = request.headers.get(name);
       if (value !== null) headers[name] = value;
     }
     // The query string is dropped: anaconda-client sends none on these calls.
-    const response = await upstream(url.pathname, {
-      method: request.method,
-      headers,
-      body: body && JSON.stringify(body),
-    });
+    const response = await upstream(request.method, headers, body && JSON.stringify(body));
     if (route.prefix === "stage" && response.ok) {
       const staged = await response.json();
       if (typeof staged.dist_id !== "string") throw new Error("anaconda.org staged a file without a dist_id");
       return json({ ...staged, dist_id: await signDistId(staged.dist_id, upload) });
+    }
+    if (route.prefix === "user" && response.ok) {
+      // Asked for with the channel's token, so it may hold more than is public.
+      const { login } = await response.json();
+      return json({ login });
     }
     const out = new Response(response.body, response);
     out.headers.delete("set-cookie");
@@ -105,13 +122,24 @@ export async function handle(request, env, { keys, registry, upstreamFetch = fet
   }
 }
 
+async function readText(request) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request.body ?? []) {
+    size += chunk.byteLength;
+    if (size > MAX_BODY_BYTES) throw new Refused(413, "the request body is too large");
+    chunks.push(chunk);
+  }
+  return new Blob(chunks).text();
+}
+
 async function authenticate(request, env, keys, now) {
   // anaconda-client sends "token <value>"; accept "Bearer" too for curl users.
   const match = /^(?:token|bearer)\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "");
   if (!match) {
     throw new Refused(401, "no OIDC token: give the workflow `permissions: id-token: write`");
   }
-  return verifyGithubToken(match[1], { audience: env.AUDIENCE, keys, now });
+  return verifyGithubToken(match[1], { audience: env.ANACONDA_ORG, keys, now });
 }
 
 function log(action, claims, request, url) {

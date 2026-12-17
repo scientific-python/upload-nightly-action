@@ -14,10 +14,10 @@ export default defineConfig({
 			enabled: true,
 		},
 		env: {
+			// Also the audience the workflows' tokens must be issued for.
 			ANACONDA_ORG: bindings.text("scientific-python-nightly-wheels"),
 			UPSTREAM: bindings.text("https://api.anaconda.org"),
-			AUDIENCE: bindings.text("scientific-python-nightly-wheels"),
-			// While "true", tokens are checked and calls authorized but nothing is
+			// Unless "false", tokens are checked and calls authorized but nothing is
 			// forwarded to anaconda.org, and no ANACONDA_TOKEN secret is needed.
 			DRY_RUN: bindings.text("true"),
 		},

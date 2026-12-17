@@ -39,6 +39,15 @@ if [ "${USE_TRUSTED_PUBLISHING}" = "true" ]; then
     echo "TRUSTED_PUBLISHING_URL is empty, exiting..."
     exit -1
   fi
+  # The workflow's identity is sent there, so not in the clear, except to a
+  # proxy running on this machine
+  case "${TRUSTED_PUBLISHING_URL}" in
+    https://* | http://localhost:* | http://127.0.0.1:*) ;;
+    *)
+      echo "TRUSTED_PUBLISHING_URL must start with https://, exiting..."
+      exit -1
+      ;;
+  esac
   # The proxy can only tell who is uploading from the workflow's OIDC token
   if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
     echo "Trusted publishing needs an OIDC token: give the job 'permissions: id-token: write', exiting..."
@@ -92,7 +101,13 @@ else
   BINSTAR_CONFIG_DIR="$(mktemp -d)"
   export BINSTAR_CONFIG_DIR
   mkdir -p "${BINSTAR_CONFIG_DIR}/data"
-  echo "url: ${TRUSTED_PUBLISHING_URL%/}" > "${BINSTAR_CONFIG_DIR}/data/config.yaml"
+  # A named site, because a plain url would yield to one set in the user's own
+  # configuration
+  printf 'sites:\n  nightly-proxy:\n    url: %s\n' "${TRUSTED_PUBLISHING_URL%/}" \
+    > "${BINSTAR_CONFIG_DIR}/data/config.yaml"
+  # anaconda-client would prefer this one to ANACONDA_API_TOKEN, and send it to
+  # the proxy
+  unset BINSTAR_API_TOKEN
 
   # OIDC tokens only live for minutes, so fetch a fresh one for every wheel
   for wheel in "${INPUT_ARTIFACTS_PATH}"/*.whl; do
@@ -102,13 +117,13 @@ else
       curl --silent --show-error --fail \
         --header "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
         "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${ANACONDA_ORG}" |
-        python -I -c 'import json, sys; print(json.load(sys.stdin)["value"])'
+        python -I -c 'import json, sys; print(json.load(sys.stdin)["value"] or sys.exit("GitHub issued no OIDC token"))'
     )"
     echo "::add-mask::${ANACONDA_API_TOKEN}"
     export ANACONDA_API_TOKEN
     set -x
 
-    anaconda upload \
+    anaconda --site nightly-proxy upload \
       --force \
       --user "${ANACONDA_ORG}" \
       ${LABEL_ARGS} \

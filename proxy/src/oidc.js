@@ -3,8 +3,8 @@
 // Written against WebCrypto alone, so that the Worker has no runtime
 // dependencies and the same module runs unchanged under Node for the tests.
 
-export const GITHUB_ISSUER = "https://token.actions.githubusercontent.com";
-export const GITHUB_JWKS_URL = `${GITHUB_ISSUER}/.well-known/jwks`;
+const GITHUB_ISSUER = "https://token.actions.githubusercontent.com";
+const GITHUB_JWKS_URL = `${GITHUB_ISSUER}/.well-known/jwks`;
 
 // Clock skew tolerated between GitHub, the runner, and Cloudflare.
 const LEEWAY_SECONDS = 60;
@@ -13,6 +13,8 @@ const JWKS_TTL_MS = 60 * 60 * 1000;
 // A token naming a key we do not hold makes us refetch, but no more often than
 // this, so that garbage tokens cannot make us hammer GitHub.
 const JWKS_MIN_REFETCH_MS = 5 * 60 * 1000;
+// How long to leave GitHub alone after failing to fetch its keys.
+const JWKS_RETRY_MS = 10 * 1000;
 
 export class TokenError extends Error {}
 
@@ -22,12 +24,24 @@ function b64urlDecode(text) {
   return Uint8Array.from(binary, (c) => c.charCodeAt(0));
 }
 
-function decodeJson(part, what) {
+function decode(part, what) {
   try {
-    return JSON.parse(new TextDecoder().decode(b64urlDecode(part)));
+    return b64urlDecode(part);
   } catch {
-    throw new TokenError(`the token's ${what} is not valid base64url JSON`);
+    throw new TokenError(`the token's ${what} is not valid base64url`);
   }
+}
+
+function decodeJson(part, what) {
+  const bytes = decode(part, what);
+  let value;
+  try {
+    value = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    // Refused below
+  }
+  if (value === null || typeof value !== "object") throw new TokenError(`the token's ${what} is not a JSON object`);
+  return value;
 }
 
 // Caches GitHub's signing keys across requests handled by the same isolate.
@@ -37,12 +51,19 @@ export class KeyCache {
     this.clock = clock;
     this.keys = new Map();
     this.fetchedAt = -Infinity;
+    this.failedAt = -Infinity;
   }
 
   async get(kid) {
     const age = this.clock() - this.fetchedAt;
     if (age > JWKS_TTL_MS || (!this.keys.has(kid) && age > JWKS_MIN_REFETCH_MS)) {
-      await this.refresh();
+      if (this.clock() - this.failedAt < JWKS_RETRY_MS) throw new Error("GitHub's keys could not be fetched just now");
+      try {
+        await this.refresh();
+      } catch (error) {
+        this.failedAt = this.clock();
+        throw error;
+      }
     }
     const key = this.keys.get(kid);
     if (!key) throw new TokenError(`the token was signed with unknown key ${kid}`);
@@ -90,7 +111,7 @@ export async function verifyGithubToken(token, { audience, keys, now = Date.now(
   const valid = await crypto.subtle.verify(
     "RSASSA-PKCS1-v1_5",
     key,
-    b64urlDecode(signaturePart),
+    decode(signaturePart, "signature"),
     new TextEncoder().encode(`${headerPart}.${payloadPart}`),
   );
   if (!valid) throw new TokenError("the token's signature is invalid");

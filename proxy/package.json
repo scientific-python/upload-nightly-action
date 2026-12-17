@@ -3,9 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test",
-    "deploy": "cf deploy",
-    "build": "cf build"
+    "test": "node --test"
   },
   "devDependencies": {
     "cf": "1.1.0",

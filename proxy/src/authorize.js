@@ -1,5 +1,7 @@
 // Which anaconda.org API calls the proxy forwards, and for whom.
 
+import { Refused } from "./refused.js";
+
 // Events that only people with write access to a repository can trigger. Others,
 // such as pull_request_target, workflow_run, or issue_comment, run with the
 // repository's identity at an outsider's request, so a token from one of them
@@ -25,12 +27,9 @@ const ROUTES = [
   { prefix: "commit", segments: ["owner", "pkg", "version", "basename"], methods: ["POST"] },
 ];
 
-export class Refused extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
+// All that names, versions, and wheel filenames are made of. Anything else, such
+// as a doubly encoded slash, could mean one path here and another to anaconda.org.
+const SEGMENT = /^[A-Za-z0-9._+!-]+$/;
 
 // Parses an API path such as /stage/<org>/<pkg>/<version>/<file>.whl into its
 // route and named segments, or throws Refused.
@@ -48,7 +47,7 @@ export function parseRoute(method, pathname, org) {
   } catch {
     throw new Refused(400, `malformed path ${pathname}`);
   }
-  if (Object.values(params).some((value) => value === "" || value.includes("/"))) {
+  if (Object.values(params).some((value) => !SEGMENT.test(value) || /^\.+$/.test(value))) {
     throw new Refused(400, `malformed path ${pathname}`);
   }
   if (params.owner !== org) throw new Refused(403, `the proxy only uploads to ${org}`);
@@ -62,11 +61,17 @@ export function parseRoute(method, pathname, org) {
   return { route, params };
 }
 
+// The path to ask anaconda.org for, built from the segments that were checked
+// rather than from the caller's own spelling of them.
+export function upstreamPath(route, params) {
+  return ["", route.prefix, ...route.segments.map((name) => encodeURIComponent(params[name]))].join("/");
+}
+
 // The packages the workflow run behind `claims` may publish.
-export function allowedPackages(claims, registry) {
+function allowedPackages(claims, registry) {
   return Object.entries(registry)
     .filter(([, entry]) => entryMatches(entry, claims))
-    .map(([name]) => normalize(name));
+    .map(([name]) => name);
 }
 
 function entryMatches(entry, claims) {
@@ -76,15 +81,15 @@ function entryMatches(entry, claims) {
   if (String(entry.repository_owner_id) !== String(claims.repository_owner_id)) return false;
   if (entry.workflow !== undefined) {
     // workflow_ref looks like owner/repo/.github/workflows/nightly.yml@refs/heads/main
-    const path = String(claims.workflow_ref ?? "").split("@")[0];
-    if (!path.endsWith(`/${entry.workflow}`)) return false;
+    if (!String(claims.workflow_ref).startsWith(`${claims.repository}/${entry.workflow}@refs/`)) return false;
   }
   if (entry.environment !== undefined && entry.environment !== claims.environment) return false;
   return true;
 }
 
-// Throws Refused unless the run behind `claims` may make this call.
-export function authorize(claims, registry, params) {
+// Returns the packages the run behind `claims` may publish, or only `pkg` if it is
+// given. Throws Refused if there are none.
+export function authorize(claims, registry, pkg) {
   if (!ALLOWED_EVENTS.has(claims.event_name)) {
     throw new Refused(
       403,
@@ -99,20 +104,25 @@ export function authorize(claims, registry, params) {
         "(see https://github.com/scientific-python/upload-nightly-action#trusted-publishing)",
     );
   }
-  if (params.pkg !== undefined && !allowed.includes(normalize(params.pkg))) {
-    throw new Refused(
-      403,
-      `${claims.repository} may upload ${allowed.join(", ")}, not ${params.pkg}`,
-    );
+  if (pkg === undefined) return allowed;
+  // Go by the registry's spelling of the name from here on, since anaconda.org
+  // may take another spelling for another package.
+  const name = allowed.find((name) => normalize(name) === normalize(pkg));
+  if (name === undefined) {
+    throw new Refused(403, `${claims.repository} may upload ${allowed.join(", ")}, not ${pkg}`);
   }
-  return allowed;
+  return [name];
 }
 
+const RELEASE_FIELDS = ["requirements", "version", "description", "home_page"];
 const STAGE_FIELDS = ["distribution_type", "description", "attrs", "dependencies", "channels", "sha256"];
 
+const pick = (body, names) => Object.fromEntries(names.filter((name) => name in body).map((name) => [name, body[name]]));
+
 // Rebuilds the JSON body of a POST from what anaconda-client sends for a wheel,
-// so that a caller cannot use the channel's token for anything the path does not
-// show. Throws Refused if the body is not one the client would send.
+// dropping any other field, so that a caller cannot use the channel's token for
+// anything the path does not show. Throws Refused if the body is not one the
+// client would send.
 export function cleanBody(route, text) {
   let body;
   try {
@@ -127,12 +137,11 @@ export function cleanBody(route, text) {
     case "package":
       return { public: true, publish: false, public_attrs: body.public_attrs };
     case "release":
-      // The release's fields come from the wheel's metadata, so they are not
-      // listed here, but an announcement would be emailed to followers.
-      return { ...body, announce: null };
+      // An announcement would be emailed to the package's followers.
+      return { ...pick(body, RELEASE_FIELDS), announce: null };
     case "stage":
       if (body.distribution_type !== "pypi") throw new Refused(403, "the proxy only uploads wheels");
-      return Object.fromEntries(STAGE_FIELDS.filter((name) => name in body).map((name) => [name, body[name]]));
+      return pick(body, STAGE_FIELDS);
     case "commit":
       if (typeof body.dist_id !== "string") throw new Refused(400, "the request names no dist_id");
       return { dist_id: body.dist_id };

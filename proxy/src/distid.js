@@ -6,7 +6,7 @@
 // package. The proxy keeps no state: it hands the client the id with a signature
 // appended, which the client sends back as is, and checks it on `commit`.
 
-import { Refused } from "./authorize.js";
+import { Refused } from "./refused.js";
 
 const encoder = new TextEncoder();
 

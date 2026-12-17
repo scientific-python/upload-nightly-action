@@ -47,9 +47,15 @@ jobs:
           print(json.dumps(json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4))), indent=2))' "${token}"
 
           check() {
-            curl --silent --output /dev/null --write-out '%{http_code}' \
-              --header "Authorization: Bearer $1" "${PROXY_URL%/}/_check?package=$2"
+            # Prints 000 if there was no answer at all
+            curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              --header "Authorization: Bearer $1" "${PROXY_URL%/}/_check?package=$2" || true
           }
+
+          # The action would really upload through a live proxy
+          curl --silent --show-error --header "Authorization: Bearer ${token}" \
+            "${PROXY_URL%/}/_check?package=test-package" | jq --exit-status '.dry_run == true' ||
+            { echo "::error::the proxy is not in dry run mode, or does not accept this workflow"; exit 1; }
 
           status="$(check "${wrong_audience}" test-package)"
           [ "${status}" = 401 ] || { echo "::error::a token for another audience got ${status}, not 401"; exit 1; }

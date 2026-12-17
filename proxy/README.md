@@ -5,7 +5,7 @@ The channel's maintainers hold the only anaconda.org token, as a secret of the W
 
 ## How it works
 
-With `use_trusted_publishing: true`, `upload_wheels.sh` points anaconda-client at the Worker as its API server and passes the workflow's OIDC token, with audience `scientific-python-nightly-wheels`, where the client would pass its own token.
+With `use_trusted_publishing: true`, `upload_wheels.sh` points anaconda-client at the Worker as its API server and passes the workflow's OIDC token, with the channel's name as its audience, where the client would pass its own token.
 For every call the Worker:
 
 1. Verifies the token's signature against GitHub's published keys, along with its issuer, audience, and expiry.
@@ -13,7 +13,7 @@ For every call the Worker:
    An entry may also require a given `workflow` file or deployment `environment`.
    Only `schedule`, `workflow_dispatch`, `push`, and `release` runs are accepted, since outsiders can trigger some of the others.
 3. Forwards only the calls `anaconda upload --force` makes for a wheel of a package the repository is registered for, swapping in the real token and passing on only the JSON fields the client sends.
-   It refuses to delete a package or release that still holds files.
+   It refuses to delete a package or release unless anaconda.org confirms that it holds no files.
    anaconda.org identifies a staged wheel by a `dist_id` alone, so the Worker signs the one it hands out and only commits it for the same run and file.
 
 The wheel does not pass through the Worker.
@@ -58,7 +58,7 @@ To confirm it on Cloudflare without uploading anything:
 
 ## Registering a package
 
-Add an entry to `packages.json`, keyed by the package name:
+Add an entry to `packages.json`, keyed by the package name as it is spelled on the channel, for example `Cython` or `scikit_build_core`:
 
 ```json
 "numpy": {
@@ -72,6 +72,8 @@ The ids come from `gh api repos/<owner>/<repo> --jq '{id, owner_id: .owner.id}'`
 `repository` is only there for people reading the file; the Worker matches on the ids.
 
 ## Development
+
+[`plan.md`](plan.md) lists what is left to do before projects can rely on this.
 
 `npm test` runs the tests under Node, with a locally generated signing key and a stub in place of anaconda.org.
 `npx cf dev` runs the Worker locally.

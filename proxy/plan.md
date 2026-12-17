@@ -27,6 +27,7 @@ Deploying only from reviewed commits on `main` also makes merging a change to `p
       Cloudflare documents no way to deploy with an OIDC token instead, so this is a stored token: limit it to Editor on this one Worker.
 - [ ] Give only the deploy step those secrets, never a pull request.
 - [ ] After deploying, call `/_check` with the workflow's own OIDC token, and compare its `dry_run` with what is expected.
+      Check too that a token for another audience gets a 401, and an unregistered package a 403.
 - [ ] Call `report-failure.yml` when it fails, as the other workflows do.
 - [x] Set `DRY_RUN` to `"false"` and declare `ANACONDA_TOKEN: bindings.secret()` in `cloudflare.config.ts`.
 - [ ] Check that a deploy keeps the secret, and fails if there is none.

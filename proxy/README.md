@@ -23,30 +23,24 @@ Every authorized call is logged with the repository, workflow, commit, and run, 
 
 `GET /_check?package=<name>` with the token as a `Bearer` header says whether a workflow may publish a package, without touching anaconda.org.
 
-## Testing on the free plan
+## Deploying
 
-The free plan limits a Worker to 10 ms of CPU time per request.
-Checking an RS256 signature with WebCrypto takes about 0.15 ms, and importing GitHub's keys on a cold start about 1.4 ms, measured under Node, so the limit should leave plenty of room.
-To confirm it on Cloudflare without uploading anything:
+```sh
+cd proxy
+npm ci
+npx cf auth login
+npx cf deploy
+```
 
-1. Deploy with `DRY_RUN` set to `"true"` in `cloudflare.config.ts`.
-   In dry run mode the Worker checks and authorizes every call but forwards none.
-   Every project's uploads fail for as long as it lasts, so on the live Worker this is also how to pause them all.
+`cf` is Cloudflare's successor to wrangler, which it still uses to bundle the Worker; it needs a recent Node.js 22, 24, or 26.
+Instead of logging in, you can set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`, for example to a token limited to this Worker.
 
-   ```sh
-   cd proxy
-   npm ci
-   npx cf auth login
-   npx cf deploy
-   ```
+With `DRY_RUN` set to anything but `"false"`, the Worker checks and authorizes every call but forwards none.
+Every project's uploads then fail, so this is also how to pause them all.
 
-   `cf` is Cloudflare's successor to wrangler, which it still uses to bundle the Worker; it needs a recent Node.js 22, 24, or 26.
-   Instead of logging in, you can set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`, for example to a token limited to this Worker.
-
-2. Run the **Trusted publishing proxy dry run** workflow with the URL `cf` printed.
-   It checks that a token for another audience and a request for an unregistered package are both refused, sends a few hundred token checks, and runs the action itself through the proxy, which should stop at the first call it would have forwarded.
-3. In the Cloudflare dashboard, look at the Worker's **Observability** logs: each request records its CPU time.
-   A request over the limit would fail with error 1102 and make the workflow fail.
+The free plan limits a Worker to 10 ms of CPU time per request, and a request over it fails with error 1102.
+The slowest request of ipython's first upload took 6 ms.
+Each request's CPU time is in the Worker's **Observability** logs in the Cloudflare dashboard.
 
 ## Going live
 

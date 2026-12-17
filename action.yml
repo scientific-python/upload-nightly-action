@@ -8,8 +8,9 @@ inputs:
     description: 'Path to the artifacts directory where wheels to upload are present'
     required: true
   anaconda_nightly_upload_token:
-    description: 'Token to upload to scientific python org'
-    required: true
+    description: 'Token to upload to scientific python org; not needed with use_trusted_publishing'
+    required: false
+    default: ''
   anaconda_nightly_upload_organization:
     description: 'Organisation name to upload the wheels to'
     required: false
@@ -18,6 +19,16 @@ inputs:
     description: 'List of labels assigned to the uploaded artifacts'
     required: false
     default: main
+  use_trusted_publishing:
+    description: >-
+      Experimental: upload with the workflow's OIDC token through the scientific-python
+      upload proxy instead of with a token; needs `permissions: id-token: write`
+    required: false
+    default: 'false'
+  trusted_publishing_url:
+    description: 'URL of the upload proxy, for testing the proxy itself'
+    required: false
+    default: 'https://upload-nightly-proxy.scientific-python.workers.dev'
 
 runs:
   using: "composite"
@@ -40,5 +51,7 @@ runs:
         INPUT_ANACONDA_NIGHTLY_UPLOAD_ORGANIZATION: ${{ inputs.anaconda_nightly_upload_organization }}
         INPUT_ANACONDA_NIGHTLY_UPLOAD_TOKEN: ${{ inputs.anaconda_nightly_upload_token }}
         INPUT_ANACONDA_NIGHTLY_UPLOAD_LABELS: ${{ inputs.anaconda_nightly_upload_labels }}
+        INPUT_USE_TRUSTED_PUBLISHING: ${{ inputs.use_trusted_publishing }}
+        INPUT_TRUSTED_PUBLISHING_URL: ${{ inputs.trusted_publishing_url }}
       run: |
         pixi run --manifest-path ${{ github.action_path }}/pixi.toml ${{ github.action_path }}/upload_wheels.sh

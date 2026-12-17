@@ -26,9 +26,30 @@ if [ -z "${ANACONDA_ORG}" ]; then
 fi
 
 
+USE_TRUSTED_PUBLISHING="${INPUT_USE_TRUSTED_PUBLISHING:-false}"
+TRUSTED_PUBLISHING_URL="${INPUT_TRUSTED_PUBLISHING_URL:-}"
+
+if [ "${USE_TRUSTED_PUBLISHING}" = "true" ]; then
+  # Ask for one way of uploading only, so that it is clear which one is used
+  if [ -n "${ANACONDA_TOKEN}" ]; then
+    echo "Give either an upload token or use_trusted_publishing, not both, exiting..."
+    exit -1
+  fi
+  if [ -z "${TRUSTED_PUBLISHING_URL}" ]; then
+    echo "TRUSTED_PUBLISHING_URL is empty, exiting..."
+    exit -1
+  fi
+  # The proxy can only tell who is uploading from the workflow's OIDC token
+  if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+    echo "Trusted publishing needs an OIDC token: give the job 'permissions: id-token: write', exiting..."
+    exit -1
+  fi
+elif [ "${USE_TRUSTED_PUBLISHING}" != "false" ]; then
+  echo "use_trusted_publishing must be true or false, not '${USE_TRUSTED_PUBLISHING}', exiting..."
+  exit -1
 # if the ANACONDA_TOKEN is empty, exit with status -1
 # this is to prevent accidental uploads
-if [ -z "${ANACONDA_TOKEN}" ]; then
+elif [ -z "${ANACONDA_TOKEN}" ]; then
   echo "ANACONDA_TOKEN is empty , exiting..."
   exit -1
 fi
@@ -58,11 +79,40 @@ INPUT_ARTIFACTS_PATH="${INPUT_ARTIFACTS_PATH%/}"
 # upload wheels
 echo "Uploading wheels to anaconda.org..."
 
-# Note: ${LABEL_ARGS} must not be quoted during shell parameter expansion,
-# else it will be treated as a file and not additional command arguments.
-anaconda --token "${ANACONDA_TOKEN}" upload \
-  --force \
-  --user "${ANACONDA_ORG}" \
-  ${LABEL_ARGS} \
-  "${INPUT_ARTIFACTS_PATH}"/*.whl
+if [ "${USE_TRUSTED_PUBLISHING}" != "true" ]; then
+  # Note: ${LABEL_ARGS} must not be quoted during shell parameter expansion,
+  # else it will be treated as a file and not additional command arguments.
+  anaconda --token "${ANACONDA_TOKEN}" upload \
+    --force \
+    --user "${ANACONDA_ORG}" \
+    ${LABEL_ARGS} \
+    "${INPUT_ARTIFACTS_PATH}"/*.whl
+else
+  # Point anaconda-client at the proxy, in a configuration of its own
+  BINSTAR_CONFIG_DIR="$(mktemp -d)"
+  export BINSTAR_CONFIG_DIR
+  mkdir -p "${BINSTAR_CONFIG_DIR}/data"
+  echo "url: ${TRUSTED_PUBLISHING_URL%/}" > "${BINSTAR_CONFIG_DIR}/data/config.yaml"
+
+  # OIDC tokens only live for minutes, so fetch a fresh one for every wheel
+  for wheel in "${INPUT_ARTIFACTS_PATH}"/*.whl; do
+    # Keep the token out of the trace
+    set +x
+    ANACONDA_API_TOKEN="$(
+      curl --silent --show-error --fail \
+        --header "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+        "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${ANACONDA_ORG}" |
+        python -I -c 'import json, sys; print(json.load(sys.stdin)["value"])'
+    )"
+    echo "::add-mask::${ANACONDA_API_TOKEN}"
+    export ANACONDA_API_TOKEN
+    set -x
+
+    anaconda upload \
+      --force \
+      --user "${ANACONDA_ORG}" \
+      ${LABEL_ARGS} \
+      "${wheel}"
+  done
+fi
 echo "Index: https://pypi.anaconda.org/${ANACONDA_ORG}/simple"

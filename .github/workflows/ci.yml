@@ -31,6 +31,32 @@ jobs:
       - name: Run the tests
         run: uv run --with-requirements tools/requirements.txt tests/test_check_stale_wheels.py
 
+  test-proxy:
+    name: "test trusted publishing proxy"
+    # No secrets needed, so this one can also run on forks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: proxy
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Install the Cloudflare CLI
+        run: npm ci
+
+      - name: Run the tests
+        run: npm test
+
+      - name: Check that the Worker bundles
+        run: npx cf deploy --dry-run
+        env:
+          CF_SEND_TELEMETRY: 'false'
+
   test:
     name: "test upload via action"
     runs-on: ubuntu-latest
@@ -162,7 +188,7 @@ jobs:
               "scientific-python-nightly-wheels/test-package"
 
   report-failure:
-    needs: [test-stale-wheels, test, cleanup]
+    needs: [test-stale-wheels, test-proxy, test, cleanup]
     if: failure() && github.event_name == 'schedule'
     permissions:
       issues: write

@@ -20,6 +20,9 @@ The stale wheel check also renders a small site with Jinja: the table through `t
 Pages is deployed from the workflow artifact, not a `gh-pages` branch, by request; the repository's Pages source must be set to "GitHub Actions" for the deploy job to work.
 Dry runs skip the deploy so the public page never shows "would open".
 
+`proxy/` is an experimental Cloudflare Worker for trusted publishing: it swaps a workflow's GitHub OIDC token for the channel's anaconda.org token, for packages registered in `proxy/packages.json`.
+It is plain JavaScript on WebCrypto with no runtime dependencies, so that the same modules run under Node for `npm test`; `proxy/README.md` explains the design.
+
 ## Conventions
 
 Pin third-party actions to a full commit SHA with a `# vX.Y.Z` comment; Dependabot updates them monthly as a single group.

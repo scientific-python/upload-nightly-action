@@ -15,7 +15,6 @@ ipython pins a commit of the `trusted-publishing-proxy` branch of Carreau/upload
 
 - [x] Set a token that can only publish ipython as the `ANACONDA_TOKEN` secret, and `DRY_RUN` to `"false"`.
 - [x] Run ipython's nightly workflow, then check the upload time on anaconda.org and the Worker's logs.
-- [ ] Move ipython's pin to the current commit of the branch: that run used the upload script from before the review.
 
 ## 2. Deploy from GitHub
 

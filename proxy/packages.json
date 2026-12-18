@@ -8,6 +8,7 @@
   "test-package": {
     "repository": "scientific-python/upload-nightly-action",
     "repository_id": 644050251,
-    "repository_owner_id": 41802190
+    "repository_owner_id": 41802190,
+    "workflow": ".github/workflows/ci.yml"
   }
 }

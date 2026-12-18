@@ -25,7 +25,7 @@ updates:
     labels:
       - "chore"
 
-  # Maintain cf and wrangler, which build and deploy the upload proxy
+  # Maintain the upload proxy's dependencies: jose, and cf and wrangler to build and deploy it
   - package-ecosystem: "npm"
     directory: "/proxy"
     schedule:

@@ -8,14 +8,19 @@
 // itself never passes through here: the API hands anaconda-client a presigned
 // S3 URL and the client uploads straight to it.
 
+import { createRemoteJWKSet, errors, jwtVerify } from "jose";
+
 import registry from "../packages.json" with { type: "json" };
 import { authorize, cleanBody, parseRoute, upstreamPath } from "./authorize.js";
 import { signDistId, verifyDistId } from "./distid.js";
-import { KeyCache, TokenError, verifyGithubToken } from "./oidc.js";
 import { Refused } from "./refused.js";
 
-// Kept at module scope so that it survives across requests in one isolate.
-const keys = new KeyCache();
+const GITHUB_ISSUER = "https://token.actions.githubusercontent.com";
+
+// GitHub's signing keys. Kept at module scope so that they are cached across
+// requests in one isolate; jose fetches them again when they are ten minutes
+// old or a token names an unknown key, the latter at most every 30 seconds.
+const keys = createRemoteJWKSet(new URL(`${GITHUB_ISSUER}/.well-known/jwks`));
 
 export default {
   fetch(request, env) {
@@ -52,8 +57,10 @@ export async function handle(request, env, { keys, registry, upstreamFetch = fet
     const allowed = authorize(claims, registry, params.pkg);
     if (params.pkg !== undefined) [params.pkg] = allowed;
     const path = upstreamPath(route, params);
-    const body = request.method === "POST" ? cleanBody(route, await readText(request)) : undefined;
-    log(dryRun ? "dry-run" : "authorized", claims, request, url);
+    const body = request.method === "POST" ? cleanBody(route, params, await readText(request)) : undefined;
+    // What a staged wheel holds and the labels it gets are in no later call.
+    const staged = route.prefix === "stage" ? { sha256: body.sha256, labels: body.channels } : {};
+    log(dryRun ? "dry-run" : "authorized", claims, request, url, staged);
 
     if (dryRun) {
       return json(
@@ -116,7 +123,7 @@ export async function handle(request, env, { keys, registry, upstreamFetch = fet
     return out;
   } catch (error) {
     if (error instanceof Refused) return json({ error: error.message }, error.status);
-    if (error instanceof TokenError) return json({ error: `invalid OIDC token: ${error.message}` }, 401);
+    if (error instanceof errors.JOSEError) return json({ error: `invalid OIDC token: ${error.message}` }, 401);
     console.error(error);
     return json({ error: "the upload proxy failed, see its logs" }, 502);
   }
@@ -139,10 +146,20 @@ async function authenticate(request, env, keys, now) {
   if (!match) {
     throw new Refused(401, "no OIDC token: give the workflow `permissions: id-token: write`");
   }
-  return verifyGithubToken(match[1], { audience: env.ANACONDA_ORG, keys, now });
+  const { payload } = await jwtVerify(match[1], keys, {
+    issuer: GITHUB_ISSUER,
+    audience: env.ANACONDA_ORG,
+    // Pinning the algorithm rules out "none" and HMAC-with-the-public-key tricks.
+    algorithms: ["RS256"],
+    requiredClaims: ["exp"],
+    // Clock skew tolerated between GitHub, the runner, and Cloudflare, in seconds.
+    clockTolerance: 60,
+    currentDate: now,
+  });
+  return payload;
 }
 
-function log(action, claims, request, url) {
+function log(action, claims, request, url, extra = {}) {
   // Picked up by Workers Logs: the audit trail for uploads that anaconda.org
   // will attribute to the proxy's own account.
   console.log(
@@ -158,6 +175,7 @@ function log(action, claims, request, url) {
       sha: claims.sha,
       run_id: claims.run_id,
       run_attempt: claims.run_attempt,
+      ...extra,
     }),
   );
 }

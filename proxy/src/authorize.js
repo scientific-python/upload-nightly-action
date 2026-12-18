@@ -79,10 +79,8 @@ function entryMatches(entry, claims) {
   // or deletion and claimed by somebody else, an id cannot.
   if (String(entry.repository_id) !== String(claims.repository_id)) return false;
   if (String(entry.repository_owner_id) !== String(claims.repository_owner_id)) return false;
-  if (entry.workflow !== undefined) {
-    // workflow_ref looks like owner/repo/.github/workflows/nightly.yml@refs/heads/main
-    if (!String(claims.workflow_ref).startsWith(`${claims.repository}/${entry.workflow}@refs/`)) return false;
-  }
+  // workflow_ref looks like owner/repo/.github/workflows/nightly.yml@refs/heads/main
+  if (!String(claims.workflow_ref).startsWith(`${claims.repository}/${entry.workflow}@refs/`)) return false;
   if (entry.environment !== undefined && entry.environment !== claims.environment) return false;
   return true;
 }
@@ -114,7 +112,7 @@ export function authorize(claims, registry, pkg) {
   return [name];
 }
 
-const RELEASE_FIELDS = ["requirements", "version", "description", "home_page"];
+const RELEASE_FIELDS = ["requirements", "description", "home_page"];
 const STAGE_FIELDS = ["distribution_type", "description", "attrs", "dependencies", "channels", "sha256"];
 
 const pick = (body, names) => Object.fromEntries(names.filter((name) => name in body).map((name) => [name, body[name]]));
@@ -123,7 +121,7 @@ const pick = (body, names) => Object.fromEntries(names.filter((name) => name in 
 // dropping any other field, so that a caller cannot use the channel's token for
 // anything the path does not show. Throws Refused if the body is not one the
 // client would send.
-export function cleanBody(route, text) {
+export function cleanBody(route, params, text) {
   let body;
   try {
     body = JSON.parse(text);
@@ -138,7 +136,7 @@ export function cleanBody(route, text) {
       return { public: true, publish: false, public_attrs: body.public_attrs };
     case "release":
       // An announcement would be emailed to the package's followers.
-      return { ...pick(body, RELEASE_FIELDS), announce: null };
+      return { ...pick(body, RELEASE_FIELDS), version: params.version, announce: null };
     case "stage":
       if (body.distribution_type !== "pypi") throw new Refused(403, "the proxy only uploads wheels");
       return pick(body, STAGE_FIELDS);

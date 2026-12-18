@@ -21,7 +21,7 @@ Pages is deployed from the workflow artifact, not a `gh-pages` branch, by reques
 Dry runs skip the deploy so the public page never shows "would open".
 
 `proxy/` is an experimental Cloudflare Worker for trusted publishing: it swaps a workflow's GitHub OIDC token for the channel's anaconda.org token, for packages registered in `proxy/packages.json`.
-It is plain JavaScript on WebCrypto with no runtime dependencies, so that the same modules run under Node for `npm test`; `proxy/README.md` explains the design.
+It is plain JavaScript whose only runtime dependency is [`jose`](https://github.com/panva/jose), which checks and signs the tokens, so that the same modules run under Node for `npm test`; `proxy/README.md` explains the design.
 
 ## Conventions
 

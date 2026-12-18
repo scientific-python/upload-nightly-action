@@ -69,6 +69,9 @@ jobs:
           use_trusted_publishing: true
 ```
 
+Each wheel is uploaded with an OIDC token of its own, which GitHub issues for five minutes.
+A wheel that takes longer than that to upload fails, so keep using a token for very large wheels.
+
 ## Using a different channel
 
 This Github Action can upload your nightly builds to a different channel. To do so,

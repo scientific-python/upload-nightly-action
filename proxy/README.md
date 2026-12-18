@@ -8,18 +8,23 @@ The channel's maintainers hold the only anaconda.org token, as a secret of the W
 With `use_trusted_publishing: true`, `upload_wheels.sh` points anaconda-client at the Worker as its API server and passes the workflow's OIDC token, with the channel's name as its audience, where the client would pass its own token.
 For every call the Worker:
 
-1. Verifies the token's signature against GitHub's published keys, along with its issuer, audience, and expiry.
+1. Verifies the token's signature against GitHub's published keys, along with its issuer, audience, and expiry, using [`jose`](https://github.com/panva/jose).
 2. Looks the calling repository up in `packages.json` by its numeric repository and owner ids, not by name, so that a renamed or deleted repository's name cannot be claimed by somebody else.
-   An entry may also require a given `workflow` file or deployment `environment`.
+   An entry also names the `workflow` file that may upload, as PyPI's trusted publishers do, and may require a deployment `environment`.
    Only `schedule`, `workflow_dispatch`, `push`, and `release` runs are accepted, since outsiders can trigger some of the others.
 3. Forwards only the calls `anaconda upload --force` makes for a wheel of a package the repository is registered for, swapping in the real token and passing on only the JSON fields the client sends.
    It refuses to delete a package or release unless anaconda.org confirms that it holds no files.
    anaconda.org identifies a staged wheel by a `dist_id` alone, so the Worker signs the one it hands out and only commits it for the same run and file.
+   The signing key is the anaconda.org token, so changing that token fails the uploads that are between `stage` and `commit` at that moment.
 
 The wheel does not pass through the Worker.
 anaconda.org's `stage` call returns a presigned S3 URL and anaconda-client uploads straight to it, so only small JSON requests reach the Worker and Cloudflare's request size limits do not matter.
 
-Every authorized call is logged with the repository, workflow, commit, and run, because anaconda.org will attribute all uploads to the account whose token the Worker holds.
+Every authorized call is logged with the repository, workflow, commit, and run, and a `stage` call also with the wheel's SHA-256 and labels, because anaconda.org will attribute all uploads to the account whose token the Worker holds.
+
+GitHub issues OIDC tokens for five minutes, and the Worker allows one more for clock skew.
+`upload_wheels.sh` therefore fetches a token per wheel, and each wheel has to get from `stage` through its upload to S3 to `commit` within that time.
+A wheel too large for that fails at `commit` with a 401, and its project should keep uploading with a token of its own.
 
 `GET /_check?package=<name>` with the token as a `Bearer` header says whether a workflow may publish a package, without touching anaconda.org.
 
@@ -60,12 +65,14 @@ Add an entry to `packages.json`, keyed by the package name as it is spelled on t
 "numpy": {
   "repository": "numpy/numpy",
   "repository_id": 908607,
-  "repository_owner_id": 288276
+  "repository_owner_id": 288276,
+  "workflow": ".github/workflows/wheels.yml"
 }
 ```
 
 The ids come from `gh api repos/<owner>/<repo> --jq '{id, owner_id: .owner.id}'`.
 `repository` is only there for people reading the file; the Worker matches on the ids.
+`workflow` is required: only runs of that workflow file may upload, from any branch or tag.
 
 ## Development
 

@@ -1,13 +1,14 @@
-// Run with `npm test`. Tokens are signed with a key generated here and served
-// as a fake JWKS, and anaconda.org is replaced by a recording stub, so nothing
-// touches the network.
+// Run with `npm test`. Tokens are signed with a key generated here and checked
+// against a local key set, and anaconda.org is replaced by a recording stub, so
+// nothing touches the network.
 
 import assert from "node:assert/strict";
-import { beforeEach, describe, it } from "node:test";
+import { beforeEach, describe, it, mock } from "node:test";
+
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 
 import { normalize } from "../src/authorize.js";
 import { handle } from "../src/index.js";
-import { KeyCache } from "../src/oidc.js";
 
 const ORG = "scientific-python-nightly-wheels";
 const NOW = 1_800_000_000;
@@ -17,32 +18,25 @@ const ENV = {
   ANACONDA_TOKEN: "real-anaconda-token",
   DRY_RUN: "false",
 };
+const workflow = ".github/workflows/ci.yml";
 const REGISTRY = {
-  "test-package": { repository: "org/repo", repository_id: 1, repository_owner_id: 10 },
+  "test-package": { repository: "org/repo", repository_id: 1, repository_owner_id: 10, workflow },
   "Other_Package": {
     repository: "org/other",
     repository_id: 2,
     repository_owner_id: 10,
     workflow: ".github/workflows/nightly.yml",
   },
-  "guarded": { repository: "org/guarded", repository_id: 3, repository_owner_id: 10, environment: "nightly" },
+  "guarded": { repository: "org/guarded", repository_id: 3, repository_owner_id: 10, workflow, environment: "nightly" },
 };
 
-const { privateKey, publicKey } = await crypto.subtle.generateKey(
-  { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
-  true,
-  ["sign", "verify"],
-);
-const jwk = { ...(await crypto.subtle.exportKey("jwk", publicKey)), kid: "key-1" };
+const { privateKey, publicKey } = await generateKeyPair("RS256");
+const keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(publicKey)), kid: "key-1" }] });
+const handleOptions = { keys, registry: REGISTRY, now: new Date(NOW * 1000) };
 
-const b64url = (bytes) => Buffer.from(bytes).toString("base64url");
+const b64url = (text) => Buffer.from(text).toString("base64url");
 
-async function sign(claims, { kid = "key-1", alg = "RS256", key = privateKey } = {}) {
-  const header = b64url(JSON.stringify({ alg, kid, typ: "JWT" }));
-  const payload = b64url(JSON.stringify(claims));
-  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(`${header}.${payload}`));
-  return `${header}.${payload}.${b64url(new Uint8Array(signature))}`;
-}
+const sign = (claims, { kid = "key-1" } = {}) => new SignJWT(claims).setProtectedHeader({ alg: "RS256", kid }).sign(privateKey);
 
 function claims(overrides = {}) {
   return {
@@ -70,7 +64,6 @@ async function call(method, path, { token, body, env = ENV, type = "application/
   const headers = { "content-type": type };
   if (token !== undefined) headers.authorization = `token ${token}`;
   const request = new Request(`https://proxy.example${path}`, { method, headers, body });
-  const keys = new KeyCache(async () => ({ keys: [jwk] }), () => NOW * 1000);
   const upstreamFetch = async (req) => {
     upstreamCalls.push({ method: req.method, url: req.url, authorization: req.headers.get("authorization") });
     upstreamBodies.push(await req.text());
@@ -81,7 +74,7 @@ async function call(method, path, { token, body, env = ENV, type = "application/
     if (reply instanceof Response) return reply;
     return new Response(JSON.stringify(reply), { status: 200, headers: { "set-cookie": "a=b" } });
   };
-  const response = await handle(request, env, { keys, registry: REGISTRY, upstreamFetch, now: NOW });
+  const response = await handle(request, env, { ...handleOptions, upstreamFetch });
   const text = await response.text();
   return { status: response.status, body: text ? JSON.parse(text) : null, headers: response.headers };
 }
@@ -112,7 +105,8 @@ describe("authentication", () => {
     "an expired token": async () => sign(claims({ exp: NOW - 120 })),
     "a token not valid yet": async () => sign(claims({ nbf: NOW + 120 })),
     "an unknown key": async () => sign(claims(), { kid: "key-2" }),
-    "the none algorithm": async () => (await sign(claims(), { alg: "none" })).replace(/\.[^.]*$/, "."),
+    "a token without an expiry": async () => sign(claims({ exp: undefined })),
+    "the none algorithm": async () => `${b64url('{"alg":"none","kid":"key-1"}')}.${(await sign(claims())).split(".")[1]}.`,
     "a null header": async () => `${b64url("null")}.e30.AAAA`,
     "a signature that is not base64": async () => (await sign(claims())).replace(/\.[^.]*$/, ".%%%"),
     "a tampered payload": async () => {
@@ -129,44 +123,6 @@ describe("authentication", () => {
   }
 });
 
-describe("GitHub's keys", () => {
-  let clock;
-  let fetches;
-  let published;
-  const cache = () =>
-    new KeyCache(async () => {
-      fetches += 1;
-      if (published === null) throw new Error("GitHub is down");
-      return { keys: published };
-    }, () => clock);
-  beforeEach(() => {
-    clock = 0;
-    fetches = 0;
-    published = [jwk];
-  });
-
-  it("are fetched again for an unknown key, but not at every request", async () => {
-    const keys = cache();
-    await keys.get("key-1");
-    published = [jwk, { ...jwk, kid: "key-2" }];
-    await assert.rejects(keys.get("key-2"), /unknown key/);
-    assert.equal(fetches, 1);
-    clock += 6 * 60 * 1000;
-    await keys.get("key-2");
-    assert.equal(fetches, 2);
-  });
-
-  it("are left alone for a moment after a failure", async () => {
-    const keys = cache();
-    published = null;
-    for (let i = 0; i < 5; i++) await assert.rejects(keys.get("key-1"));
-    assert.equal(fetches, 1);
-    published = [jwk];
-    clock += 11 * 1000;
-    await keys.get("key-1");
-  });
-});
-
 describe("authorization", () => {
   it("forwards a registered repository's call with the real token", async () => {
     const token = await sign(claims());
@@ -177,7 +133,6 @@ describe("authorization", () => {
     });
     assert.equal(status, 200);
     assert.notEqual(body.dist_id, "staged-id");
-    assert.match(body.dist_id, /^staged-id\./);
     assert.deepEqual(upstreamCalls, [
       {
         method: "POST",
@@ -190,8 +145,7 @@ describe("authorization", () => {
 
   it("accepts a Bearer token", async () => {
     const request = new Request("https://proxy.example/_check", { headers: { authorization: `Bearer ${await sign(claims())}` } });
-    const keys = new KeyCache(async () => ({ keys: [jwk] }), () => NOW * 1000);
-    assert.equal((await handle(request, ENV, { keys, registry: REGISTRY, now: NOW })).status, 200);
+    assert.equal((await handle(request, ENV, handleOptions)).status, 200);
   });
 
   it("reveals only the login of the channel's account", async () => {
@@ -245,7 +199,7 @@ describe("authorization", () => {
 
   it("holds an entry to its environment", async () => {
     for (const [environment, expected] of [["nightly", 200], ["other", 403], [undefined, 403]]) {
-      const token = await sign(claims({ repository_id: "3", environment }));
+      const token = await sign(claims({ repository_id: "3", repository: "org/guarded", workflow_ref: `org/guarded/${workflow}@refs/heads/main`, environment }));
       assert.equal((await call("GET", `/package/${ORG}/guarded`, { token })).status, expected);
     }
   });
@@ -275,7 +229,8 @@ describe("authorization", () => {
   for (const [path, sent, forwarded] of [
     ["package/ORG/test-package", { public: false, publish: true, public_attrs: { summary: "s" }, extra: 1 },
       { public: true, publish: false, public_attrs: { summary: "s" } }],
-    ["release/ORG/test-package/1.0", { announce: "spam", description: "d", package: "other" }, { announce: null, description: "d" }],
+    ["release/ORG/test-package/1.0", { announce: "spam", description: "d", version: "2.0", package: "other" },
+      { announce: null, description: "d", version: "1.0" }],
     [`stage/ORG/${wheel}`, { distribution_type: "pypi", channels: ["main"], extra: 1 },
       { distribution_type: "pypi", channels: ["main"] }],
   ]) {
@@ -316,7 +271,9 @@ describe("authorization", () => {
 
     it("refuses an id that was not signed, or was tampered with", async () => {
       const signed = await stage(wheel);
-      for (const id of ["1.x", signed.replace("1.x", "2.x"), `1.x.${"0".repeat(64)}`, ""]) {
+      const [header, , signature] = signed.split(".");
+      const forged = `${header}.${b64url('{"dist_id":"2.x"}')}.${signature}`;
+      for (const id of ["1.x", forged, signed.slice(0, -2), ""]) {
         assert.equal((await commit(wheel, id)).status, 403, id);
       }
       assert.equal(upstreamCalls.length, 0);
@@ -421,6 +378,23 @@ describe("authorization", () => {
   });
 });
 
+describe("audit log", () => {
+  it("records who staged which wheel under which labels", async () => {
+    const log = mock.method(console, "log", () => {});
+    const body = JSON.stringify({ distribution_type: "pypi", sha256: "abc", channels: ["main"] });
+    upstreamReplies[`POST /stage/${ORG}/test-package/1.0/test_package-1.0-py3-none-any.whl`] = { dist_id: "1" };
+    await call("POST", `/stage/${ORG}/test-package/1.0/test_package-1.0-py3-none-any.whl`, { token: await sign(claims()), body });
+    const entry = JSON.parse(log.mock.calls[0].arguments[0]);
+    log.mock.restore();
+    assert.deepEqual(
+      { ...entry, path: undefined },
+      { action: "authorized", method: "POST", path: undefined, repository: "org/repo", repository_id: "1",
+        workflow_ref: "org/repo/.github/workflows/ci.yml@refs/heads/main", event_name: "schedule", run_id: "77",
+        sha256: "abc", labels: ["main"] },
+    );
+  });
+});
+
 describe("check endpoint and dry run", () => {
   it("reports what a repository may publish", async () => {
     const { status, body } = await call("GET", "/_check", { token: await sign(claims()) });
@@ -461,7 +435,7 @@ describe("going live", () => {
 });
 
 describe("packages.json", () => {
-  it("has the ids of a repository for every package", async () => {
+  it("has the ids of a repository and a workflow for every package", async () => {
     const { default: registry } = await import("../packages.json", { with: { type: "json" } });
     const names = Object.keys(registry).map(normalize);
     assert.equal(new Set(names).size, names.length, "a package is registered twice");
@@ -472,7 +446,7 @@ describe("packages.json", () => {
       assert.match(entry.repository, /^[\w.-]+\/[\w.-]+$/, name);
       assert.ok(Number.isInteger(entry.repository_id), name);
       assert.ok(Number.isInteger(entry.repository_owner_id), name);
-      if (entry.workflow !== undefined) assert.match(entry.workflow, /^\.github\/workflows\/[\w.-]+\.ya?ml$/, name);
+      assert.match(entry.workflow, /^\.github\/workflows\/[\w.-]+\.ya?ml$/, name);
     }
   });
 });

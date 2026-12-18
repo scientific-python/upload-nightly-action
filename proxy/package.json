@@ -8,5 +8,8 @@
   "devDependencies": {
     "cf": "1.1.0",
     "wrangler": "4.173.1"
+  },
+  "dependencies": {
+    "jose": "6.3.1"
   }
 }

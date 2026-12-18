@@ -31,10 +31,45 @@ jobs:
       - name: Run the tests
         run: uv run --with-requirements tools/requirements.txt tests/test_check_stale_wheels.py
 
+  test-proxy:
+    name: "test trusted publishing proxy"
+    # No secrets needed, so this one can also run on forks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: proxy
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Install the Cloudflare CLI
+        # Nothing here needs the packages' install scripts
+        run: npm ci --ignore-scripts
+
+      - name: Run the tests
+        run: npm test
+
+      - name: Check that the Worker bundles
+        run: npx cf deploy --dry-run
+        env:
+          CF_SEND_TELEMETRY: 'false'
+
   test:
     name: "test upload via action"
     runs-on: ubuntu-latest
     if: github.repository == 'scientific-python/upload-nightly-action'
+    permissions:
+      contents: read
+      # For the upload through the trusted publishing proxy
+      id-token: write
     # Pull requests from forks and from Dependabot are not given secrets, so there
     # they check that the action refuses to run rather than really uploading
     env:
@@ -134,6 +169,30 @@ jobs:
           anaconda_nightly_upload_token: ${{ secrets.UPLOAD_TOKEN }}
           anaconda_nightly_upload_labels: dev,test
 
+      - name: Build v0.0.4 wheel and sdist
+        if: env.HAS_TOKEN == 'true' && github.event_name != 'pull_request'
+        run: |
+          # Bump version to avoid wheel name conflicts
+          sed -i 's/0.0.3/0.0.4/g' _action_path/tests/test_package/pyproject.toml
+          rm ./dist/*
+          uv tool run --from build pyproject-build --installer=uv --outdir ./dist _action_path/tests/test_package
+
+      # The proxy refuses pull_request runs, and only knows this workflow once the
+      # proxy/packages.json that registers it has been deployed
+      - name: Test upload with trusted publishing
+        if: env.HAS_TOKEN == 'true' && github.event_name != 'pull_request'
+        uses: ./_action_path/
+        with:
+          artifacts_path: dist
+          use_trusted_publishing: true
+
+      - name: Test trusted publishing that forces removal first
+        if: env.HAS_TOKEN == 'true' && github.event_name != 'pull_request'
+        uses: ./_action_path/
+        with:
+          artifacts_path: dist
+          use_trusted_publishing: true
+
       - name: Record whether anything was uploaded
         id: record
         run: echo "uploaded=${HAS_TOKEN}" | tee -a "${GITHUB_OUTPUT}"
@@ -162,7 +221,7 @@ jobs:
               "scientific-python-nightly-wheels/test-package"
 
   report-failure:
-    needs: [test-stale-wheels, test, cleanup]
+    needs: [test-stale-wheels, test-proxy, test, cleanup]
     if: failure() && github.event_name == 'schedule'
     permissions:
       issues: write

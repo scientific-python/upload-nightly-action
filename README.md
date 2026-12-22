@@ -45,6 +45,33 @@ then generate a token at `https://anaconda.org/<anaconda.org user name>/settings
 with permissions to _Allow write access to the API site_ and _Allow uploads to Standard Python repositories_,
 and add the token as a secret to your GitHub repository.
 
+## Trusted publishing
+
+This is experimental: we are trying out a way to upload without a token of your own: a proxy run by
+the maintainers of this repository accepts your workflow's GitHub OIDC token and
+uploads with the channel's token, provided your repository is registered for the
+package in [`proxy/packages.json`](https://github.com/scientific-python/upload-nightly-action/blob/main/proxy/packages.json). It is not open to
+projects yet; see [`proxy/README.md`](https://github.com/scientific-python/upload-nightly-action/blob/main/proxy/README.md) for how it works.
+
+Once it is, the upload step needs no token or secret:
+
+```yml
+jobs:
+  upload:
+    permissions:
+      id-token: write
+    steps:
+      ...
+      - name: Upload wheel
+        uses: scientific-python/upload-nightly-action@<sha>
+        with:
+          artifacts_path: dist
+          use_trusted_publishing: true
+```
+
+Each wheel is uploaded with an OIDC token of its own, which GitHub issues for five minutes.
+A wheel that takes longer than that to upload fails, so keep using a token for very large wheels.
+
 ## Using a different channel
 
 This Github Action can upload your nightly builds to a different channel. To do so,

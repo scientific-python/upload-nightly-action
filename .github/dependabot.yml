@@ -24,3 +24,18 @@ updates:
           - "*"
     labels:
       - "chore"
+
+  # Maintain the upload proxy's dependencies: jose, and cf and wrangler to build and deploy it
+  - package-ecosystem: "npm"
+    directory: "/proxy"
+    schedule:
+      interval: "monthly"
+    # Leave time for a compromised release to be noticed
+    cooldown:
+      default-days: 7
+    groups:
+      npm:
+        patterns:
+          - "*"
+    labels:
+      - "chore"

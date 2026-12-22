@@ -1,0 +1,20 @@
+{
+  "ipykernel": {
+    "repository": "ipython/ipykernel",
+    "repository_id": 33655535,
+    "repository_owner_id": 230453,
+    "workflow": ".github/workflows/nightly.yml"
+  },
+  "ipython": {
+    "repository": "ipython/ipython",
+    "repository_id": 658518,
+    "repository_owner_id": 230453,
+    "workflow": ".github/workflows/nightly-wheel-build.yml"
+  },
+  "test-package": {
+    "repository": "scientific-python/upload-nightly-action",
+    "repository_id": 644050251,
+    "repository_owner_id": 41802190,
+    "workflow": ".github/workflows/ci.yml"
+  }
+}

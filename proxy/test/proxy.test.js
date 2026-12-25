@@ -28,6 +28,13 @@ const REGISTRY = {
     workflow: ".github/workflows/nightly.yml",
   },
   "guarded": { repository: "org/guarded", repository_id: 3, repository_owner_id: 10, workflow, environment: "nightly" },
+  "branchy": {
+    repository: "org/branchy",
+    repository_id: 4,
+    repository_owner_id: 10,
+    workflow,
+    branches: ["master|develop", "v[0-9]+\\.x", "release/.*"],
+  },
 };
 
 const { privateKey, publicKey } = await generateKeyPair("RS256");
@@ -49,6 +56,7 @@ function claims(overrides = {}) {
     repository_id: "1",
     repository_owner_id: "10",
     workflow_ref: "org/repo/.github/workflows/ci.yml@refs/heads/main",
+    ref: "refs/heads/main",
     event_name: "schedule",
     run_id: "77",
     ...overrides,
@@ -204,6 +212,56 @@ describe("authorization", () => {
     }
   });
 
+  const onRef = (repository, repository_id, ref) =>
+    sign(claims({ repository, repository_id, ref, workflow_ref: `${repository}/${workflow}@${ref}` }));
+
+  for (const [ref, expected] of [
+    ["refs/heads/main", 200],
+    ["refs/heads/main2", 403],
+    ["refs/heads/not-main", 403],
+    ["refs/heads/feature/main", 403],
+    ["refs/heads/Main", 403],
+    ["refs/tags/main", 403],
+    ["refs/pull/1/merge", 403],
+    ["main", 403],
+    [undefined, 403],
+  ]) {
+    it(`by default ${expected === 200 ? "accepts" : "refuses"} ${ref}`, async () => {
+      const { status } = await call("GET", `/package/${ORG}/test-package`, { token: await onRef("org/repo", "1", ref) });
+      assert.equal(status, expected);
+      assert.equal(upstreamCalls.length, expected === 200 ? 1 : 0);
+    });
+  }
+
+  for (const [branch, expected] of [
+    ["master", 200],
+    ["develop", 200],
+    ["v12.x", 200],
+    ["release/1.0", 200],
+    // main is only the default, not always allowed
+    ["main", 403],
+    // Each alternative of a|b is anchored at both ends
+    ["master-fork", 403],
+    ["my-develop", 403],
+    ["v12.x-test", 403],
+    ["v12-x", 403],
+  ]) {
+    it(`${expected === 200 ? "accepts" : "refuses"} ${branch} where an entry lists patterns`, async () => {
+      const token = await onRef("org/branchy", "4", `refs/heads/${branch}`);
+      assert.equal((await call("GET", `/package/${ORG}/branchy`, { token })).status, expected);
+    });
+  }
+
+  it("says which branches may upload", async () => {
+    const { body } = await call("GET", "/_check", { token: await onRef("org/repo", "1", "refs/heads/dev") });
+    assert.equal(body.error, "org/repo may only upload from branches matching main, not from refs/heads/dev");
+  });
+
+  it("refuses a workflow from another ref than the run's", async () => {
+    const token = await sign(claims({ workflow_ref: `org/repo/${workflow}@refs/heads/dev` }));
+    assert.equal((await call("GET", `/package/${ORG}/test-package`, { token })).status, 403);
+  });
+
   it("refuses a workflow whose name only starts like the registered one", async () => {
     const workflow_ref = "org/other/.github/workflows/nightly.yml@x.yml@refs/heads/main";
     const token = await sign(claims({ repository_id: "2", repository: "org/other", workflow_ref }));
@@ -216,7 +274,7 @@ describe("authorization", () => {
     assert.equal(status, 403);
   });
 
-  for (const event_name of ["pull_request", "pull_request_target", "workflow_run", "issue_comment", undefined]) {
+  for (const event_name of ["pull_request", "pull_request_target", "workflow_run", "issue_comment", "release", undefined]) {
     it(`refuses ${event_name} runs`, async () => {
       const token = await sign(claims({ event_name }));
       const { status } = await call("GET", `/package/${ORG}/test-package`, { token });
@@ -389,7 +447,7 @@ describe("audit log", () => {
     assert.deepEqual(
       { ...entry, path: undefined },
       { action: "authorized", method: "POST", path: undefined, repository: "org/repo", repository_id: "1",
-        workflow_ref: "org/repo/.github/workflows/ci.yml@refs/heads/main", event_name: "schedule", run_id: "77",
+        workflow_ref: "org/repo/.github/workflows/ci.yml@refs/heads/main", ref: "refs/heads/main", event_name: "schedule", run_id: "77",
         sha256: "abc", labels: ["main"] },
     );
   });
@@ -439,7 +497,7 @@ describe("packages.json", () => {
     const { default: registry } = await import("../packages.json", { with: { type: "json" } });
     const names = Object.keys(registry).map(normalize);
     assert.equal(new Set(names).size, names.length, "a package is registered twice");
-    const known = ["repository", "repository_id", "repository_owner_id", "workflow", "environment"];
+    const known = ["repository", "repository_id", "repository_owner_id", "workflow", "environment", "branches"];
     for (const [name, entry] of Object.entries(registry)) {
       // A misspelled restriction would otherwise be no restriction at all
       for (const key of Object.keys(entry)) assert.ok(known.includes(key), `${name} has an unknown key ${key}`);
@@ -447,6 +505,14 @@ describe("packages.json", () => {
       assert.ok(Number.isInteger(entry.repository_id), name);
       assert.ok(Number.isInteger(entry.repository_owner_id), name);
       assert.match(entry.workflow, /^\.github\/workflows\/[\w.-]+\.ya?ml$/, name);
+      if (entry.branches !== undefined) {
+        assert.ok(Array.isArray(entry.branches) && entry.branches.length > 0, `${name}: branches must be a list`);
+        for (const pattern of entry.branches) {
+          assert.ok(typeof pattern === "string" && pattern !== "", `${name}: a branch pattern must be a string`);
+          assert.doesNotThrow(() => new RegExp(`^(?:${pattern})$`), `${name}: ${pattern}`);
+          assert.doesNotMatch(pattern, /^\^|^refs\/|\$$/, `${name}: ${pattern} must be a bare branch name or pattern`);
+        }
+      }
     }
   });
 });

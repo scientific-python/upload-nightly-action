@@ -57,8 +57,8 @@ To settle first:
 
 - [ ] Set the channel's token as the secret, with only the scopes the proxy needs, and note its expiry date somewhere that reminds us.
       Every project's uploads stop when it expires.
-- [ ] Support a `ref` in `packages.json`, and require `refs/heads/main` for ipython.
-      Today anyone who can push a branch to a registered repository can upload from it, by changing the registered workflow there.
+- [x] Restrict which branches may upload: `branches` in `packages.json`, `main` by default.
+      Without it, anyone who can push a branch to a registered repository could upload from it, by changing the registered workflow there.
 - [x] Decide whether `workflow` should be required of every entry: it is, as on PyPI.
 - [ ] Release the action, and move ipython's pin from the fork to it.
 - [ ] Register two or three volunteers, including one that uploads many wheels.

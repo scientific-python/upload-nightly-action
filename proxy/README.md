@@ -11,7 +11,7 @@ For every call the Worker:
 1. Verifies the token's signature against GitHub's published keys, along with its issuer, audience, and expiry, using [`jose`](https://github.com/panva/jose).
 2. Looks the calling repository up in `packages.json` by its numeric repository and owner ids, not by name, so that a renamed or deleted repository's name cannot be claimed by somebody else.
    An entry also names the `workflow` file that may upload, as PyPI's trusted publishers do, and may require a deployment `environment`.
-   Only `schedule`, `workflow_dispatch`, `push`, and `release` runs are accepted, since outsiders can trigger some of the others.
+   Only `schedule`, `workflow_dispatch`, and `push` runs are accepted, since outsiders can trigger some of the others, and only from the branches the entry allows, `main` by default.
 3. Forwards only the calls `anaconda upload --force` makes for a wheel of a package the repository is registered for, swapping in the real token and passing on only the JSON fields the client sends.
    It refuses to delete a package or release unless anaconda.org confirms that it holds no files.
    anaconda.org identifies a staged wheel by a `dist_id` alone, so the Worker signs the one it hands out and only commits it for the same run and file.
@@ -70,9 +70,20 @@ Add an entry to `packages.json`, keyed by the package name as it is spelled on t
 }
 ```
 
-The ids come from `gh api repos/<owner>/<repo> --jq '{id, owner_id: .owner.id}'`.
+The ids and the default branch come from `gh api repos/<owner>/<repo> --jq '{id, owner_id: .owner.id, default_branch}'`.
 `repository` is only there for people reading the file; the Worker matches on the ids.
-`workflow` is required: only runs of that workflow file may upload, from any branch or tag.
+`workflow` is required: only runs of that workflow file may upload.
+
+`branches` is an optional list of regular expressions for the branches that may upload, `["main"]` if it is left out:
+
+```json
+"branches": ["main", "v[0-9]+\\.x"]
+```
+
+Each must match the whole branch name, so `main` does not allow `main-test`, and needs no `^` or `$`.
+A list replaces the default, so include `main` if it should still be allowed.
+Tags never match, so runs for a tag or a release cannot upload.
+GitHub's token does not say which branch is the default one, so a project whose default branch is not `main` has to list it, and to update its entry if it renames that branch.
 
 ## Development
 

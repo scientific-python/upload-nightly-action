@@ -1,0 +1,75 @@
+name: Deploy the trusted publishing proxy
+
+# Deploys proxy/ to Cloudflare Workers when a change to it is merged, so that
+# merging a change to proxy/packages.json is the whole of registering a package.
+# It can also be run by hand, on main only.
+#
+# The Worker's own secret, ANACONDA_TOKEN, lives on Cloudflare and survives a
+# deploy, so this workflow never sees it.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'proxy/**'
+      - '.github/workflows/deploy-proxy.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false  # never abandon a half-finished deploy
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy the Worker
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Only what has been reviewed and merged: workflow_dispatch can run from any ref,
+    # and forks have a main too
+    if: github.repository == 'scientific-python/upload-nightly-action' && github.ref == 'refs/heads/main'
+    # Holds CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, so that no other job
+    # can read them; limit it to main and add required reviewers in the settings
+    # https://github.com/scientific-python/upload-nightly-action/settings/environments
+    environment:
+      name: deploy-proxy
+    defaults:
+      run:
+        working-directory: proxy
+    env:
+      CF_SEND_TELEMETRY: 'false'
+      PROXY_URL: https://upload-nightly-proxy.scientific-python.workers.dev
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Install the Cloudflare CLI
+        # Nothing here needs the packages' install scripts
+        run: npm ci --ignore-scripts
+
+      - name: Run the tests
+        run: npm test
+
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::the deploy-proxy environment has no ${name} secret"
+              exit 1
+            fi
+          done
+          npx cf deploy
+
+      - name: Check that the proxy answers
+        run: curl --silent --show-error --fail --retry 5 --retry-all-errors "${PROXY_URL}/"

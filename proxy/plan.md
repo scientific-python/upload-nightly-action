@@ -21,7 +21,7 @@ ipython pins a commit of the `trusted-publishing-proxy` branch of Carreau/upload
 Whoever can deploy the Worker can read its token, and so upload anything to the channel.
 Deploying only from reviewed commits on `main` also makes merging a change to `packages.json` the whole of registering a project.
 
-- [ ] Add `.github/workflows/deploy-proxy.yml`, run on pushes to `main` that touch `proxy/`, and by hand.
+- [x] Add `.github/workflows/deploy-proxy.yml`, run on pushes to `main` that touch `proxy/`, and by hand.
       It installs with `npm ci --ignore-scripts`, runs the tests, and runs `npx cf deploy`.
 - [ ] Keep `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in a GitHub environment limited to `main`, with a required reviewer.
       Cloudflare documents no way to deploy with an OIDC token instead, so this is a stored token: limit it to Editor on this one Worker.

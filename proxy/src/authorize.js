@@ -5,8 +5,13 @@ import { Refused } from "./refused.js";
 // Events that only people with write access to a repository can trigger. Others,
 // such as pull_request_target, workflow_run, or issue_comment, run with the
 // repository's identity at an outsider's request, so a token from one of them
-// proves little about who wrote the code that is asking to upload.
-const ALLOWED_EVENTS = new Set(["schedule", "workflow_dispatch", "push", "release"]);
+// proves little about who wrote the code that is asking to upload. Release runs
+// are on a tag, never on a branch, so branchAllowed would refuse them anyway.
+const ALLOWED_EVENTS = new Set(["schedule", "workflow_dispatch", "push"]);
+
+// The branches that may upload when an entry does not say. A token does not name
+// its repository's default branch, so an entry has to when it is another one.
+const DEFAULT_BRANCHES = ["main"];
 
 // PEP 503 name normalization, which also matches how wheel filenames escape
 // the distribution name.
@@ -67,22 +72,24 @@ export function upstreamPath(route, params) {
   return ["", route.prefix, ...route.segments.map((name) => encodeURIComponent(params[name]))].join("/");
 }
 
-// The packages the workflow run behind `claims` may publish.
-function allowedPackages(claims, registry) {
-  return Object.entries(registry)
-    .filter(([, entry]) => entryMatches(entry, claims))
-    .map(([name]) => name);
-}
-
 function entryMatches(entry, claims) {
   // Compare the numeric ids rather than names: a name can be freed by a rename
   // or deletion and claimed by somebody else, an id cannot.
   if (String(entry.repository_id) !== String(claims.repository_id)) return false;
   if (String(entry.repository_owner_id) !== String(claims.repository_owner_id)) return false;
   // workflow_ref looks like owner/repo/.github/workflows/nightly.yml@refs/heads/main
-  if (!String(claims.workflow_ref).startsWith(`${claims.repository}/${entry.workflow}@refs/`)) return false;
+  if (claims.workflow_ref !== `${claims.repository}/${entry.workflow}@${claims.ref}`) return false;
   if (entry.environment !== undefined && entry.environment !== claims.environment) return false;
   return true;
+}
+
+const entryBranches = (entry) => entry.branches ?? DEFAULT_BRANCHES;
+
+// Whether `ref` is a branch, not a tag, whose whole name matches one of the
+// entry's patterns. The group keeps the anchors around all of a pattern like a|b.
+function branchAllowed(entry, ref) {
+  const branch = /^refs\/heads\/(.+)$/.exec(ref)?.[1];
+  return branch !== undefined && entryBranches(entry).some((pattern) => new RegExp(`^(?:${pattern})$`).test(branch));
 }
 
 // Returns the packages the run behind `claims` may publish, or only `pkg` if it is
@@ -94,12 +101,20 @@ export function authorize(claims, registry, pkg) {
       `the proxy does not accept uploads from ${claims.event_name} runs, only ${[...ALLOWED_EVENTS].join(", ")}`,
     );
   }
-  const allowed = allowedPackages(claims, registry);
-  if (allowed.length === 0) {
+  const registered = Object.entries(registry).filter(([, entry]) => entryMatches(entry, claims));
+  if (registered.length === 0) {
     throw new Refused(
       403,
       `${claims.repository} is not registered to upload to the nightly channel ` +
         "(see https://github.com/scientific-python/upload-nightly-action#trusted-publishing)",
+    );
+  }
+  const allowed = registered.filter(([, entry]) => branchAllowed(entry, claims.ref)).map(([name]) => name);
+  if (allowed.length === 0) {
+    const branches = [...new Set(registered.flatMap(([, entry]) => entryBranches(entry)))];
+    throw new Refused(
+      403,
+      `${claims.repository} may only upload from branches matching ${branches.join(", ")}, not from ${claims.ref}`,
     );
   }
   if (pkg === undefined) return allowed;

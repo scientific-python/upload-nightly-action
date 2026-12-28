@@ -11,6 +11,13 @@
     "repository_owner_id": 230453,
     "workflow": ".github/workflows/nightly-wheel-build.yml"
   },
+  "pydata-sphinx-theme": {
+    "repository": "pydata/pydata-sphinx-theme",
+    "repository_id": 130237506,
+    "repository_owner_id": 1284191,
+    "workflow": ".github/workflows/publish.yml",
+    "environment": "pst-release"
+  },
   "test-package": {
     "repository": "scientific-python/upload-nightly-action",
     "repository_id": 644050251,

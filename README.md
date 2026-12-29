@@ -82,6 +82,33 @@ then generate a token at `https://anaconda.org/<anaconda.org user name>/settings
 with permissions to _Allow write access to the API site_ and _Allow uploads to Standard Python repositories_,
 and add the token as a secret to your GitHub repository.
 
+## Trusted publishing
+
+This is experimental: we are trying out a way to upload without a token of your own: a proxy run by
+the maintainers of this repository accepts your workflow's GitHub OIDC token and
+uploads with the channel's token, provided your repository is registered for the
+package in [`proxy/packages.json`](https://github.com/scientific-python/upload-nightly-action/blob/main/proxy/packages.json). It is not open to
+projects yet; see [`proxy/README.md`](https://github.com/scientific-python/upload-nightly-action/blob/main/proxy/README.md) for how it works.
+
+Once it is, the upload step needs no token or secret:
+
+```yml
+jobs:
+  upload:
+    permissions:
+      id-token: write
+    steps:
+      ...
+      - name: Upload wheel
+        uses: scientific-python/upload-nightly-action@<sha>
+        with:
+          artifacts_path: dist
+          use_trusted_publishing: true
+```
+
+Each wheel is uploaded with an OIDC token of its own, which GitHub issues for five minutes.
+A wheel that takes longer than that to upload fails, so keep using a token for very large wheels.
+
 ## Using a different channel
 
 This Github Action can upload your nightly builds to a different channel. To do so,
@@ -135,6 +162,10 @@ reachable.
 
 [bot]: https://github.com/scientific-python-bot
 
+The current state of every package on the channel is published after each run at
+<https://scientific-python.github.io/upload-nightly-action/status.html>, alongside a rendered copy of
+this README.
+
 The check runs daily from `tools/check_stale_wheels.py` in this repository, an hour before the
 cleanup job that does the deleting. If your project's PyPI metadata carries no GitHub URL we can
 follow, we have no way to reach you: the run records that in an issue here instead, and the fix is
@@ -171,10 +202,22 @@ The issue is opened in the calling repository by `github-actions[bot]`, using th
 stable. As with the action itself, we recommend pinning to a specific SHA rather than to `main`.
 
 
-# Using nightly builds in CI
+# Using nightly builds
 
-To test against nightly builds, you can use the following command to install from
-the nightly channel:
+To test against nightly builds, you can use the following commands to install from
+the nightly channel.
+
+## uv
+
+```sh
+uv pip install \
+  --upgrade \
+  --index https://pypi.anaconda.org/scientific-python-nightly-wheels/simple \
+  --index https://pypi.org/simple \
+  matplotlib
+```
+
+## pip
 
 ```sh
 python -m pip install \
@@ -185,15 +228,22 @@ python -m pip install \
   matplotlib
 ```
 
-Note that `--index-url` takes priority over `--extra-index-url`, so
-that packages, and their dependencies, with versions available in the
-nightly channel will be installed before falling back to the [Python
-Package Index][PyPI].
+> [!WARNING]
+> Use of `--pre` will prioritize release candidates over nightly `.dev` builds.
+> `pip` puts the files from `--index-url` and every `--extra-index-url` into
+> one pool and picks the highest version allowed, ignoring which index a file
+> came from.
+> There currently is no way to work around this as of `pip` `v26.3` without
+> manual intervention.
+> To validate that a nightly `.dev` build was installed instead of a release
+> candidate check the environment with `pip list`.
+
+## conda
 
 To install nightly builds within a conda environment, specify an extra
 index in your `environment.yml`:
 
-```yml
+```yaml
 name: test
 dependencies:
   - pip
@@ -201,6 +251,45 @@ dependencies:
     - --pre --index-url https://pypi.anaconda.org/scientific-python-nightly-wheels/simple --extra-index-url https://pypi.org/simple
     - matplotlib
 ```
+
+and then create your environment from the environment file
+
+```sh
+conda create --channel conda-forge --file ./environment.yml
+```
+
+## Pixi
+
+To install nightly builds into an environment with a Python interpreter in a
+Pixi workspace create a `pypi-options` table and set the following options in
+the Pixi manifest TOML
+
+```toml
+[pypi-options]
+index-url = "https://pypi.org/simple"
+extra-index-urls = ["https://pypi.anaconda.org/scientific-python-nightly-wheels/simple"]
+```
+
+and then add the target packages to the environment with `pixi add --pypi`
+
+```sh
+pixi add --pypi matplotlib
+```
+
+or edit the Pixi manifest directly
+
+```toml
+[pypi-options]
+index-url = "https://pypi.org/simple"
+extra-index-urls = ["https://pypi.anaconda.org/scientific-python-nightly-wheels/simple"]
+
+[pypi-dependencies]
+matplotlib = "*"
+```
+
+> [!NOTE]
+> As of Pixi `v0.86.0` there is no way to set the `[pypi-options]` table in the
+> Pixi manifest from the Pixi CLI for a particular workspace after its creation.
 
 [use Dependabot to keep the GitHub Action up to date]: https://learn.scientific-python.org/development/guides/gha-basic/#updating
 [PyPI]: https://pypi.org/

@@ -35,7 +35,7 @@ versions, as well as to clean up space.
 
 If you do not wish to have this automated cleanup, please [open an issue](https://github.com/scientific-python/upload-nightly-action/)
 to be added to the list of packages exempt from it. The current ones are named in
-[`packages-ignore-from-cleanup.txt`](packages-ignore-from-cleanup.txt).
+[`packages-ignore-from-cleanup.txt`](https://github.com/scientific-python/upload-nightly-action/blob/main/packages-ignore-from-cleanup.txt).
 
 Please refer to the [artifact cleanup policy][] for more information.
 

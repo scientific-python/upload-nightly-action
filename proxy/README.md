@@ -30,6 +30,11 @@ A wheel too large for that fails at `commit` with a 401, and its project should 
 
 ## Deploying
 
+The [Deploy the trusted publishing proxy](https://github.com/scientific-python/upload-nightly-action/actions/workflows/deploy-proxy.yml) workflow deploys every change to `proxy/` that is merged into `main`, and can be run by hand there.
+It tests and deploys with the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets of the `deploy-proxy` environment; the token needs only to edit Workers scripts on the account.
+
+To deploy from your own machine instead:
+
 ```sh
 cd proxy
 npm ci

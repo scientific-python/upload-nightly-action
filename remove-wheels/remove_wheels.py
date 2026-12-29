@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -23,8 +24,18 @@ API = "https://api.anaconda.org"
 
 
 def get_json(url):
-    with urllib.request.urlopen(url, timeout=30) as response:
-        return json.load(response)
+    """
+    Return the decoded response, or an empty dict if the API answers 404.
+    A package or a version deleted since it was listed (like ci.yml's
+    test-package) has nothing left to remove.
+    """
+    try:
+        with urllib.request.urlopen(url, timeout=30) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return {}
+        raise
 
 
 def latest_upload_date(distributions):
@@ -34,8 +45,7 @@ def latest_upload_date(distributions):
     https://github.com/Anaconda-Platform/anaconda-client/issues/682#issuecomment-1677283067
     """
     upload_times = [
-        "null" if d.get("upload_time") is None else str(d["upload_time"])
-        for d in distributions
+        "null" if d.get("upload_time") is None else str(d["upload_time"]) for d in distributions
     ]
     if not upload_times:
         return ""
@@ -71,10 +81,11 @@ def main():
 
     # The API lists releases oldest-first, so keep the newest ${n_latest}
     # uploads by marking all but the last ${n_latest} versions for removal.
-    releases = get_json(f"{API}/package/{anaconda_user}/{package_name}").get(
-        "releases", []
-    )
-    versions = [release["version"] for release in releases]
+    package = get_json(f"{API}/package/{anaconda_user}/{package_name}")
+    if not package:
+        print(f"::warning::{anaconda_user}/{package_name} was not found, nothing to remove.")
+        return
+    versions = [release["version"] for release in package.get("releases", [])]
     if n_latest == 0:
         remove_versions = set(versions)
     elif n_latest < len(versions):
@@ -84,9 +95,9 @@ def main():
 
     for version in versions:
         # c.f. https://github.com/Anaconda-Platform/anaconda-client/issues/682#issuecomment-1677283067
-        distributions = get_json(
-            f"{API}/release/{anaconda_user}/{package_name}/{version}"
-        ).get("distributions", [])
+        distributions = get_json(f"{API}/release/{anaconda_user}/{package_name}/{version}").get(
+            "distributions", []
+        )
         upload_date = latest_upload_date(distributions)
 
         # check that the upload_date is YYYY-MM-DD formatted
@@ -99,14 +110,12 @@ def main():
             )
         else:
             if parsed_date < threshold_date:
-                print(
-                    f"# {anaconda_user}/{package_name}/{version} last uploaded on {upload_date}"
-                )
+                print(f"# {anaconda_user}/{package_name}/{version} last uploaded on {upload_date}")
                 remove_versions.add(version)
 
     for version in sorted(remove_versions):
-        print(f"# Removing {anaconda_user}/{package_name}/{version}")
-        subprocess.check_call(
+        print(f"# Removing {anaconda_user}/{package_name}/{version}", flush=True)
+        result = subprocess.run(
             [
                 "anaconda",
                 "--token",
@@ -116,6 +125,8 @@ def main():
                 f"{anaconda_user}/{package_name}/{version}",
             ]
         )
+        if result.returncode != 0:
+            sys.exit(f"# ERROR: could not remove {anaconda_user}/{package_name}/{version}.")
 
     print(
         f"Finished removing old wheels except the last {n_latest_uploads} uploads "

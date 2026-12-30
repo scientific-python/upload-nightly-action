@@ -1,0 +1,49 @@
+name: Check trusted publishing registrations
+
+# Green when a pull request to proxy/packages.json needs no digging by a reviewer, or
+# once a maintainer has applied the registration-approved label. The job summary lists
+# what was and was not confirmed.
+#
+# Only runs on pull requests that change that file, so do not make it a required check:
+# all others would wait for it forever.
+
+on:
+  # Not pull_request, whose workflow and script the pull request itself could change to
+  # get a green check. This one runs main's, with a token that can write even for forks,
+  # so it must never check out or run anything from the pull request.
+  pull_request_target:
+    branches: [ main ]
+    types: [ opened, reopened, synchronize, labeled, unlabeled ]
+    paths:
+      - 'proxy/packages.json'
+
+permissions: {}
+
+jobs:
+  check-registration:
+    name: Check registration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.repository == 'scientific-python/upload-nightly-action'
+    permissions:
+      contents: read
+      # To take the label off again when new commits are pushed
+      pull-requests: write
+
+    steps:
+      # Checks out main, not the pull request
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the latest version of uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: '3.14'
+
+      - name: Check the registration
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          uv run --with-requirements tools/requirements.txt \
+            tools/check_registration.py "${GITHUB_EVENT_PATH}"

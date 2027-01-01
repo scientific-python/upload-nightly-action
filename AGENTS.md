@@ -12,6 +12,9 @@ Everything else exists to look after the [`scientific-python-nightly-wheels`](ht
 `tools/check_stale_wheels.py` warns projects before that deletion strands them, daily at 00:23 UTC.
 The hour between the two is deliberate: a package must be flagged before it can be deleted, and a fully deleted package disappears from the channel listing where we would no longer see it at all.
 
+`tools/check_registration.py` tells reviewers whether a pull request to `proxy/packages.json` can be trusted, by comparing it with PyPI and GitHub.
+`check-registration.yml` runs it on `pull_request_target`, with a token that can write, so neither may ever check out or run anything from the pull request.
+
 `.github/workflows/report-failure.yml` is a reusable workflow every scheduled workflow calls when it fails.
 This repository nags other projects about silently broken automation, so its own cron jobs must not fail quietly.
 It is called as a job rather than used as a composite action because `ci.yml` checks out to `_action_path` and `remove-wheels.yml` does not check out at all.

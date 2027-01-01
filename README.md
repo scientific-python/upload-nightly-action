@@ -50,10 +50,18 @@ and add the token as a secret to your GitHub repository.
 This is experimental: we are trying out a way to upload without a token of your own: a proxy run by
 the maintainers of this repository accepts your workflow's GitHub OIDC token and
 uploads with the channel's token, provided your repository is registered for the
-package in [`proxy/packages.json`](https://github.com/scientific-python/upload-nightly-action/blob/main/proxy/packages.json). It is not open to
-projects yet; see [`proxy/README.md`](https://github.com/scientific-python/upload-nightly-action/blob/main/proxy/README.md) for how it works.
+package in [`proxy/packages.json`](https://github.com/scientific-python/upload-nightly-action/blob/main/proxy/packages.json). See
+[`proxy/README.md`](https://github.com/scientific-python/upload-nightly-action/blob/main/proxy/README.md) for how it works.
 
-Once it is, the upload step needs no token or secret:
+To register a package, fill in the [registration form][]: it looks your repository up on GitHub and
+writes the entry to add to `proxy/packages.json` in a pull request here. A check on that pull request
+compares the entry with [where the package's latest PyPI release was published from][provenance] and
+turns green if everything can be confirmed. Red is common and often just means that a maintainer here
+has to confirm something by hand, for example because your releases are published from another
+repository; the job summary says so, or which mistake there is to fix. It helps if a maintainer of
+your project opens the pull request.
+
+Once your package is registered, the upload step needs no token or secret:
 
 ```yml
 jobs:
@@ -256,5 +264,7 @@ matplotlib = "*"
 
 [use Dependabot to keep the GitHub Action up to date]: https://learn.scientific-python.org/development/guides/gha-basic/#updating
 [PyPI]: https://pypi.org/
+[provenance]: https://docs.pypi.org/api/integrity/
+[registration form]: https://tools.scientific-python.org/nightly-wheels/
 [scientific-python nightly channel]: https://anaconda.org/scientific-python-nightly-wheels
 [SPEC4 — Using and Creating Nightly Wheels]: https://scientific-python.org/specs/spec-0004/

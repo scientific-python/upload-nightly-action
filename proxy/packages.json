@@ -25,6 +25,12 @@
     "workflow": ".github/workflows/publish.yml",
     "environment": "pst-release"
   },
+  "statsmodels": {
+    "repository": "MacPython/statsmodels-wheels",
+    "repository_id": 25606429,
+    "repository_owner_id": 5271335,
+    "workflow": ".github/workflows/build-wheels.yml"
+  },
   "test-package": {
     "repository": "scientific-python/upload-nightly-action",
     "repository_id": 644050251,

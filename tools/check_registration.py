@@ -5,7 +5,7 @@ Exits with 0, for a green check, only if nothing is left for a reviewer to work 
 the pull request does nothing but add packages, and for each of them
 
 - PyPI's latest release was published from the same repository, going by its ids,
-- the submitter is visibly a maintainer of that repository,
+- the submitter is publicly an owner, member, or collaborator of that repository,
 - only the repository's default branch may upload, and the workflow exists there.
 
 Anything else is listed in the job summary and fails the check until a maintainer has
@@ -40,7 +40,7 @@ CHANNEL_API = "https://api.anaconda.org/packages/scientific-python-nightly-wheel
 
 # What GitHub calls people who own a repository, belong to its organization, or were
 # invited to it. Whether they can push is only shown to those who can themselves.
-MAINTAINERS = {"OWNER", "MEMBER", "COLLABORATOR"}
+AFFILIATED = {"OWNER", "MEMBER", "COLLABORATOR"}
 
 # Files of a release to look for provenance on; some projects attest only a few
 MAX_FILES = 5
@@ -226,13 +226,19 @@ def check_submitter(report, repo, login):
                 REVIEW, f"could not look up what @{login} is to the repository: {exc.status}"
             )
             return
-    if found in MAINTAINERS:
-        report.add(OK, f"@{login} is a maintainer of the repository ({found.lower()})")
+    if found in AFFILIATED:
+        report.add(OK, f"GitHub lists @{login} as {code(found)} of the repository")
+    elif found is None:
+        report.add(
+            REVIEW,
+            f"@{login} never opened an issue or pull request in the repository, so GitHub does "
+            "not say what they are to it",
+        )
     else:
         report.add(
             REVIEW,
-            f"@{login} is not visibly a maintainer of the repository; they may be a private "
-            "member of its organization, or never have opened an issue or pull request there",
+            f"GitHub lists @{login} only as {code(found)} of the repository; they may still be a "
+            "private member of its organization",
         )
 
 

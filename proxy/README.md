@@ -102,7 +102,7 @@ It is green when the pull request only adds packages, and for each of them:
 - Only the default branch may upload, and the workflow file exists there.
 
 Otherwise it is red, and its job summary says what could not be confirmed.
-That is not necessarily a problem: some projects publish without provenance, or from another repository than they build nightlies in, and GitHub hides private organization members.
+That is common, and not necessarily a problem: some projects publish without provenance, or from another repository than they build nightlies in (numpy, scikit-learn, and matplotlib all do), and GitHub hides private organization members.
 A maintainer who is satisfied applies the `registration-approved` label, which turns the check green until new commits are pushed.
 The label does not override mistakes in the file, such as ids that are not the repository's.
 

@@ -31,7 +31,9 @@ def check(monkeypatch, after, before=None, association="MEMBER", publisher=SAME_
         id=658518,
         owner=SimpleNamespace(id=230453, login="ipython"),
         default_branch="main",
-        get_issues=lambda **kwargs: [SimpleNamespace(raw_data={"author_association": association})],
+        get_issues=lambda **kwargs: (
+            [SimpleNamespace(raw_data={"author_association": association})] if association else []
+        ),
         get_contents=lambda path, ref: None,
     )
     gh = SimpleNamespace(get_repo=lambda name: repo)
@@ -52,6 +54,7 @@ def test_confirmed_registration_is_green(monkeypatch):
     "change",
     [
         {"association": "CONTRIBUTOR"},
+        {"association": None},
         {"publisher": None},
         # Sharing an owner is not enough: pydata and scikit-hep own unrelated packages
         {"publisher": ("ipython/other", 1, 230453)},

@@ -1,4 +1,11 @@
 {
+  "dipy": {
+    "repository": "dipy/dipy",
+    "repository_id": 505209,
+    "repository_owner_id": 54646300,
+    "workflow": ".github/workflows/nightly.yml",
+    "branches": ["master"]
+  },
   "ipykernel": {
     "repository": "ipython/ipykernel",
     "repository_id": 33655535,

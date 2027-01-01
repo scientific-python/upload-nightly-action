@@ -64,7 +64,9 @@ Each request's CPU time is in the Worker's **Observability** logs in the Cloudfl
 
 ## Registering a package
 
-Add an entry to `packages.json`, keyed by the package name as it is spelled on the channel, for example `Cython` or `scikit_build_core`:
+The [registration form](https://tools.scientific-python.org/nightly-wheels/) looks a repository up and writes its entry, ready to paste into `packages.json`.
+
+To write one by hand, add an entry to `packages.json`, keyed by the package name as it is spelled on the channel, for example `Cython` or `scikit_build_core`:
 
 ```json
 "numpy": {
@@ -89,6 +91,22 @@ Each must match the whole branch name, so `main` does not allow `main-test`, and
 A list replaces the default, so include `main` if it should still be allowed.
 Tags never match, so runs for a tag or a release cannot upload.
 GitHub's token does not say which branch is the default one, so a project whose default branch is not `main` has to list it, and to update its entry if it renames that branch.
+
+### Reviewing a registration
+
+The [Check trusted publishing registrations](https://github.com/scientific-python/upload-nightly-action/actions/workflows/check-registration.yml) workflow looks at every pull request that changes `packages.json`.
+It is green when the pull request only adds packages, and for each of them:
+
+- The latest release on PyPI was published from the same repository, going by the ids in its [provenance](https://docs.pypi.org/api/integrity/).
+- The submitter is publicly an owner, member, or collaborator of that repository.
+- Only the default branch may upload, and the workflow file exists there.
+
+Otherwise it is red, and its job summary says what could not be confirmed.
+That is common, and not necessarily a problem: some projects publish without provenance, or from another repository than they build nightlies in (numpy, scikit-learn, and matplotlib all do), and GitHub hides private organization members.
+A maintainer who is satisfied applies the `registration-approved` label, which turns the check green until new commits are pushed.
+The label does not override mistakes in the file, such as ids that are not the repository's.
+
+A green check does not approve anything by itself: merging deploys the registration.
 
 ## Development
 

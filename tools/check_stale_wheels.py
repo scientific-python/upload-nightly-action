@@ -49,7 +49,7 @@ FINAL_WARNING_MARKER = "<!-- scientific-python-nightly-wheels: stale-wheels-fina
 REPORT_MARKER = "<!-- scientific-python-nightly-wheels: stale-wheels-report -->"
 
 # Open an issue once wheels are this old, follow up once at FINAL_WARNING_DAYS, and
-# keep RETENTION_DAYS in step with remove-wheels.yml, which does the deleting.
+# keep RETENTION_DAYS in step with remove-wheels/remove_wheels.py, which does the deleting.
 WARN_DAYS = 15
 FINAL_WARNING_DAYS = 25
 RETENTION_DAYS = 30

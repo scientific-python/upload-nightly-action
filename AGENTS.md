@@ -8,7 +8,8 @@ Written for someone who can read the code but has no way to know the conventions
 `action.yml` and `upload_wheels.sh` are the published action itself, which projects call from their own workflows to upload nightly wheels.
 Everything else exists to look after the [`scientific-python-nightly-wheels`](https://anaconda.org/scientific-python-nightly-wheels) channel those uploads land on.
 
-`.github/workflows/remove-wheels.yml` deletes wheels beyond the retention policy, daily at 01:23 UTC.
+`remove-wheels/action.yml` and `remove-wheels/remove_wheels.py` are a second published action, which removes old uploads of one package from a channel.
+`.github/workflows/remove-wheels.yml` deletes wheels beyond the retention policy, daily at 01:23 UTC, by running that action once per package on the channel.
 `tools/check_stale_wheels.py` warns projects before that deletion strands them, daily at 00:23 UTC.
 The hour between the two is deliberate: a package must be flagged before it can be deleted, and a fully deleted package disappears from the channel listing where we would no longer see it at all.
 
@@ -17,7 +18,7 @@ The hour between the two is deliberate: a package must be flagged before it can 
 
 `.github/workflows/report-failure.yml` is a reusable workflow every scheduled workflow calls when it fails.
 This repository nags other projects about silently broken automation, so its own cron jobs must not fail quietly.
-It is called as a job rather than used as a composite action because `ci.yml` checks out to `_action_path` and `remove-wheels.yml` does not check out at all.
+It is called as a job rather than used as a composite action because `ci.yml` checks out to `_action_path`.
 
 The stale wheel check also renders a small site with Jinja: the table through `tools/status.html` into `site/status.html`, and the README through `tools/index.html` into `site/index.html`, both extending `tools/layout.html` and sharing `tools/_static/site.css`; `stale-wheels.yml` then publishes the directory to <https://scientific-python.github.io/upload-nightly-action/> with `actions/deploy-pages`.
 Pages is deployed from the workflow artifact, not a `gh-pages` branch, by request; the repository's Pages source must be set to "GitHub Actions" for the deploy job to work.
@@ -61,7 +62,7 @@ Run it with `ISSUE_OPENER_TOKEN` and `GITHUB_TOKEN` set, and keep `--dry-run` on
 Dry runs still authenticate and still read issues; they only skip writes.
 
 The thresholds are constants at the top of the script rather than command line options, by request: add an option only when something actually needs to vary.
-`RETENTION_DAYS` must stay in step with the 30 days in `remove-wheels.yml` and the policy section of `README.md`.
+`RETENTION_DAYS` must stay in step with the 30 days in `remove-wheels/remove_wheels.py` and the policy section of `README.md`.
 
 Tests live in `tests/test_check_stale_wheels.py` and run with `uv run --with-requirements tools/requirements.txt tests/test_check_stale_wheels.py`.
 They stub the network, so they are fast and safe to run anywhere.

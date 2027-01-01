@@ -7,7 +7,7 @@
 # newest release still satisfies it, so a range would give neither pinning nor
 # update pull requests.
 PyGithub==2.11.0       # both scripts: the GitHub API
-cryptography==50.0.1   # check_registration.py: the ids in PyPI provenance
+cryptography==51.0.1   # check_registration.py: the ids in PyPI provenance
 jinja2==3.1.6          # check_stale_wheels.py: rendering the status site
 markdown-it-py==4.4.0  # check_stale_wheels.py: the README as the site's front page
 pytest==9.2.0          # tests/
